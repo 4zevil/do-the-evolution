@@ -237,11 +237,7 @@ export class Renderer {
           if (plant.hasFruit) {
             this._previewRenderer.drawPlant(ctx, plant.genes, plant.x, plant.y + 4, pScale, imgs);
           } else {
-            const g = plant.genes || {};
-            const savedAttr = g.fruitAttraction;
-            g.fruitAttraction = 0;
-            this._previewRenderer.drawPlant(ctx, g, plant.x, plant.y + 4, pScale, imgs);
-            g.fruitAttraction = savedAttr;
+            this._previewRenderer.drawPlant(ctx, { ...(plant.genes || {}), fruitAttraction: 0 }, plant.x, plant.y + 4, pScale, imgs);
           }
         } else {
           this._drawPlantVector(ctx, plant, cell);
@@ -295,10 +291,14 @@ export class Renderer {
         if (anim.isDiseased) {
           ctx.strokeStyle = '#d2a8ff';
           ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(anim.x, anim.y, r + 2.5, 0, Math.PI * 2);
           ctx.stroke();
         } else if (anim.isPregnant) {
           ctx.strokeStyle = '#ffa657';
           ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(anim.x, anim.y, r + 2.5, 0, Math.PI * 2);
           ctx.stroke();
         }
 

@@ -121,6 +121,7 @@ window.createSpeciesCard = WorldCreatorController.createSpeciesCard.bind(WorldCr
 window.setSpeciesCountSlider = WorldCreatorController.setSpeciesCountSlider.bind(WorldCreatorController);
 window.adjustAllSpeciesCounts = WorldCreatorController.adjustAllSpeciesCounts.bind(WorldCreatorController);
 window.zeroAllSpeciesCounts = WorldCreatorController.zeroAllSpeciesCounts.bind(WorldCreatorController);
+window.resetSpeciesCountsToDefault = WorldCreatorController.resetSpeciesCountsToDefault.bind(WorldCreatorController);
 window.updateWorldSpeciesTotals = WorldCreatorController.updateSpeciesTotals.bind(WorldCreatorController);
 window.autoBalanceTrophicPopulations = WorldCreatorController.autoBalanceTrophicPopulations.bind(WorldCreatorController);
 window.applyTestSpeciesProfile = WorldCreatorController.applyTestSpeciesProfile.bind(WorldCreatorController);

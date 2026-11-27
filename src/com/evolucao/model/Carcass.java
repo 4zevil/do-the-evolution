@@ -5,13 +5,19 @@ package com.evolucao.model;
  * e mineralização, enriquecendo o solo com nitrogênio e biomassa orgânica.
  */
 public class Carcass extends Entity {
+    private final String speciesName;
     private final int r;
     private final int c;
     private double remainingEnergy;
     private int decayTimer;
 
     public Carcass(String id, double x, double y, int r, int c, double remainingEnergy) {
+        this(id, "Carcaça", x, y, r, c, remainingEnergy);
+    }
+
+    public Carcass(String id, String speciesName, double x, double y, int r, int c, double remainingEnergy) {
         super(id, x, y);
+        this.speciesName = (speciesName != null && !speciesName.isEmpty()) ? speciesName : "Carcaça";
         this.r = r;
         this.c = c;
         this.remainingEnergy = remainingEnergy;
@@ -21,10 +27,11 @@ public class Carcass extends Entity {
     @Override
     public void tick(Season season, GridCell cell) {
         decayTimer++;
+        double decayLoss = 0.20;
         if (cell != null) {
-            cell.addOrganicBiomass(0.20);
+            cell.addOrganicBiomass(decayLoss * 0.85);
         }
-        remainingEnergy -= 0.25;
+        remainingEnergy -= decayLoss;
         if (isExpired()) {
             this.alive = false;
         }
@@ -47,6 +54,7 @@ public class Carcass extends Entity {
         return bite;
     }
 
+    public String getSpeciesName() { return speciesName; }
     public int getR() { return r; }
     public int getC() { return c; }
     public double getRemainingEnergy() { return remainingEnergy; }

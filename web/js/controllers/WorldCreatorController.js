@@ -6,6 +6,7 @@ import { UIController } from './UIController.js';
 import { AnimalCreatorController } from './AnimalCreatorController.js';
 import { PlantCreatorController } from './PlantCreatorController.js';
 import { PreviewRenderer } from '../renderer.js';
+import { SimulationEngine } from '../SimulationEngine.js';
 
 export const WORLD_BIOMES = [
   { id: 'random',  name: 'Aleatório',     desc: 'Biomas misturados organicamente por ruído fractal' },
@@ -132,7 +133,6 @@ export class WorldCreatorController {
       card.id = `biome-card-${wb.id}`;
       card.innerHTML = `
         <canvas width="220" height="140" id="canvas-biome-${wb.id}"></canvas>
-        <span class="badge-placeholder">MAPA</span>
         <div class="world-card-info">
           <h4>${wb.name}</h4>
           <p>${wb.desc}</p>
@@ -243,7 +243,8 @@ export class WorldCreatorController {
       badgesHtml += `<span class="species-badge badge-plant">🌿 Vegetal</span>`;
     }
 
-    const maxVal = type === 'animal' ? 80 : 120;
+    const baseMaxVal = type === 'animal' ? 80 : 120;
+    const maxVal = Math.max(baseMaxVal, count);
 
     card.innerHTML = `
       <div class="species-card-thumb">
@@ -279,7 +280,13 @@ export class WorldCreatorController {
     }
 
     const slider = document.getElementById(`range-input-${type}-${id}`);
-    if (slider && parseInt(slider.value) !== num) slider.value = num;
+    if (slider) {
+      const maxVal = type === 'animal' ? 80 : 120;
+      if (num > maxVal) {
+        slider.max = Math.max(maxVal, num);
+      }
+      if (parseInt(slider.value) !== num) slider.value = num;
+    }
 
     const valEl = document.getElementById(`count-val-${type}-${id}`);
     if (valEl) valEl.textContent = num;
@@ -294,7 +301,8 @@ export class WorldCreatorController {
 
   static adjustAllSpeciesCounts(type, delta) {
     const targetMap = WorldCreatorController.worldSpeciesSelection[type === 'animal' ? 'animals' : 'plants'];
-    const maxVal = type === 'animal' ? 80 : 120;
+    const baseMaxVal = type === 'animal' ? 80 : 120;
+    const maxVal = Math.max(baseMaxVal, count);
     Object.keys(targetMap).forEach(id => {
       const current = targetMap[id].count || 0;
       const next = Math.max(0, Math.min(maxVal, current + delta));
@@ -323,6 +331,19 @@ export class WorldCreatorController {
     WorldCreatorController.updateSpeciesTotals();
   }
 
+  static resetSpeciesCountsToDefault(type) {
+    const isAnimal = type === 'animal';
+    const targetMap = WorldCreatorController.worldSpeciesSelection[isAnimal ? 'animals' : 'plants'];
+    const savedList = isAnimal ? (AnimalCreatorController.savedAnimals || []) : (PlantCreatorController.savedPlants || []);
+    const savedDefault = isAnimal ? 15 : 35;
+
+    Object.entries(targetMap).forEach(([id, entry]) => {
+      const sp = entry.species;
+      const defaultCount = !sp.isStarter ? savedDefault : (savedList.length === 0 ? (sp.defaultCount ?? 0) : 0);
+      WorldCreatorController.setSpeciesCountSlider(type, id, defaultCount);
+    });
+  }
+
   static updateSpeciesTotals() {
     let totalAnimals = 0, totalPlants = 0;
     Object.values(WorldCreatorController.worldSpeciesSelection.animals).forEach(item => totalAnimals += (parseInt(item.count) || 0));
@@ -342,8 +363,7 @@ export class WorldCreatorController {
   // ── CALIBRADOR TRÓFICO INTELIGENTE ─────────────────
   static autoBalanceTrophicPopulations() {
     const size = parseInt(document.getElementById('world-size')?.value || 50);
-    const cols = Math.min(50, Math.max(20, Math.round(size * 0.75)));
-    const rows = Math.min(35, Math.max(15, Math.round(size * 0.5)));
+    const { cols, rows } = SimulationEngine.resolveGridDimensions(size);
     const totalCells = cols * rows;
 
     function distributePopulation(species, capacity, maxPerSpecies) {

@@ -28,8 +28,9 @@ export class Animal extends Organism {
   constructor(id, name, speciesName, x, y, genes = {}, customImages = {}) {
     const genome = genes instanceof Genome ? genes : new Genome(genes);
     const meatRatio = genome.diet?.meat || 0.0;
+    const sizeScale = 0.80 + (genome.size ?? 0.5) * 0.45;
     const initialEnergy = 90.0 + Math.random() * 10;
-    const maxEnergy = 100.0 + meatRatio * 80.0;
+    const maxEnergy = (100.0 + meatRatio * 80.0) * sizeScale;
 
     super(id, name, speciesName, x, y, initialEnergy, maxEnergy, genome, customImages);
 
@@ -47,6 +48,9 @@ export class Animal extends Organism {
     this.gestationTicks = 0;
     this.pregnantGenes = null;
     this.pregnantSpeciesName = null;
+    this.pregnantBaseSpecies = null;
+    this.pregnantRootName = null;
+    this.pregnantSpeciation = null;
     this.pregnantClutchSize = 1;
     this.carriedSeed = null;
     this.fleeTicks = 0;
@@ -239,7 +243,8 @@ export class Animal extends Organism {
     const locomotionCost = 0.04 * Math.pow(curSpeed / 2.0, 1.5);
 
     const meatRatio = g.diet?.meat || 0.0;
-    this.maxEnergy = 100.0 + meatRatio * 80.0;
+    const sizeScale = 0.80 + (g.size ?? 0.5) * 0.45;
+    this.maxEnergy = (100.0 + meatRatio * 80.0) * sizeScale;
     const fastingEfficiency = 1.0 - meatRatio * 0.15;
 
     const localTemp = engine?.climate?.getCellTemperature
@@ -331,6 +336,10 @@ export class Animal extends Organism {
       if (this.energy < 22.0) {
         this.isPregnant = false;
         this.pregnantGenes = null;
+        this.pregnantSpeciesName = null;
+        this.pregnantBaseSpecies = null;
+        this.pregnantRootName = null;
+        this.pregnantSpeciation = null;
         this.stateLabel = '⚠️ Aborto por Inanição';
         if (typeof toast === 'function' && Math.random() < 0.18) {
           toast(`⚠️ ${this.name} sofreu aborto espontâneo por falta de comida!`);
@@ -340,6 +349,30 @@ export class Animal extends Organism {
         const clutch = this.pregnantClutchSize || 1;
         const babyGenes = this.pregnantGenes || this.genes;
         const babySpeed = (0.5 + (babyGenes.speed || 0.5) * 1.5);
+
+        const spec = this.pregnantSpeciation;
+        if (spec?.diverged && engine) {
+          const isNew = engine.registerSpecies(
+            this.pregnantSpeciesName,
+            'animal',
+            babyGenes,
+            this.pregnantBaseSpecies,
+            this.pregnantRootName,
+            spec.traitName + ' ' + spec.desc,
+            {
+              parentSpeciesId: spec.parentSpeciesId,
+              originTick: engine.tickCount,
+              originBiome: cell?.biome || spec.originBiome,
+              geneticDistance: spec.distance,
+              speciationThreshold: spec.threshold
+            }
+          );
+
+          if (isNew) {
+            const fn = typeof notifyNewSpecies === 'function' ? notifyNewSpecies : (typeof toast === 'function' ? toast : null);
+            if (fn) fn(`🧬 Nova Espécie: "${this.pregnantSpeciesName}" surgiu por adaptação de ${spec.traitName}!`);
+          }
+        }
 
         for (let b = 0; b < clutch; b++) {
           const baby = new Animal(
@@ -360,6 +393,10 @@ export class Animal extends Organism {
           newOffspring.push(baby);
         }
         this.pregnantGenes = null;
+        this.pregnantSpeciesName = null;
+        this.pregnantBaseSpecies = null;
+        this.pregnantRootName = null;
+        this.pregnantSpeciation = null;
         this.stateLabel = 'Deu à luz!';
       }
     }
@@ -651,26 +688,6 @@ export class Animal extends Organism {
         if (finalSpeciesName === baseSpecies) {
           finalSpeciesName = `${rootName} ${speciationCheck.desc} II`;
         }
-        const isNew = engine.registerSpecies(
-          finalSpeciesName,
-          'animal',
-          childGenes,
-          baseSpecies,
-          rootName,
-          speciationCheck.traitName + ' ' + speciationCheck.desc,
-          {
-            parentSpeciesId: speciationCheck.parentSpeciesId,
-            originTick: speciationCheck.originTick,
-            originBiome: speciationCheck.originBiome,
-            geneticDistance: speciationCheck.distance,
-            speciationThreshold: speciationCheck.threshold
-          }
-        );
-
-        if (isNew) {
-          const fn = typeof notifyNewSpecies === 'function' ? notifyNewSpecies : (typeof toast === 'function' ? toast : null);
-          if (fn) fn(`🧬 Nova Espécie: "${finalSpeciesName}" surgiu por adaptação de ${speciationCheck.traitName}!`);
-        }
       }
 
       const gestA = g.gestation ?? 0.45;
@@ -694,6 +711,9 @@ export class Animal extends Organism {
       this.gestationTicks = Math.max(15, Math.round((28 + ((gestA + gestB) / 2) * 35) * gestFactor));
       this.pregnantGenes = childGenes;
       this.pregnantSpeciesName = finalSpeciesName;
+      this.pregnantBaseSpecies = baseSpecies;
+      this.pregnantRootName = rootName;
+      this.pregnantSpeciation = speciationCheck;
       this.pregnantClutchSize = clutchSize;
       this.stateLabel = 'Iniciou Gestação';
 
@@ -753,13 +773,14 @@ export class Animal extends Organism {
       const myEffectiveSize = this.getEffectiveSize();
 
       engine.animals.forEach(other => {
-        if (other !== this && (other.genes.diet?.meat || 0) > 0.45) {
+        if (other !== this && other.alive && (other.genes.diet?.meat || 0) > 0.45) {
           const otherEffectiveSize = typeof other.getEffectiveSize === 'function'
             ? other.getEffectiveSize()
             : (other.genes.size || 0.5);
           if (otherEffectiveSize * (1.0 + (other.genes.aggression || 0.3) * 0.5) > myEffectiveSize) {
             const d = Math.hypot(other.x - this.x, other.y - this.y);
-            if (d < minTDist) { minTDist = d; threat = other; }
+            const effectiveDetect = this.computeEffectivePerception(maxFleeDist, other);
+            if (d <= effectiveDetect && d < minTDist) { minTDist = d; threat = other; }
           }
         }
       });
@@ -792,12 +813,14 @@ export class Animal extends Organism {
     }
 
     // 2. Busca por Alimento
-    const hungerThreshold = isCarnivore ? (this.maxEnergy * 0.74) : 85.0;
+    const satietyRatio = engine.equilibriumSettings?.predatorSatietyThreshold ?? 0.72;
+    const hungerThreshold = isCarnivore ? (this.maxEnergy * Math.max(0.2, satietyRatio)) : 85.0;
     if (this.energy < hungerThreshold) {
       // A. Necrofagia
-      const carcassHungerThreshold = isCarnivore ? 85.0 : 20.0;
+      const isScavenger = (g.diet?.carcass || 0) >= 0.35;
+      const carcassHungerThreshold = (isCarnivore || isScavenger) ? (this.maxEnergy * 0.80) : 25.0;
       if ((g.diet?.carcass || 0) > 0.08 && this.energy < carcassHungerThreshold) {
-        let bestCarcass = null, minCDist = Math.min(viewDist, 17.99);
+        let bestCarcass = null, minCDist = isScavenger ? viewDist * 1.35 : viewDist;
         engine.carcasses.forEach(c => {
           if (!c || c.remainingEnergy <= 0) return;
           const isConspecificCarcass = (c.speciesName === this.speciesName);
@@ -826,7 +849,8 @@ export class Animal extends Organism {
               else engine.aiMetrics.herbivoreCarcassMeals++;
             }
             this.vx *= 0.1; this.vy *= 0.1;
-            const bite = bestCarcass.consumeBite(4.0);
+            const carcassCell = engine.grid[bestCarcass.r]?.[bestCarcass.c] || cell;
+            const bite = bestCarcass.consumeBite(4.0, carcassCell);
 
             if (bestCarcass.speciesName === this.speciesName && Math.random() < 0.40) {
               if (engine.aiMetrics) engine.aiMetrics.prionInfections++;
@@ -846,7 +870,7 @@ export class Animal extends Organism {
       }
 
       // B. Predação (com Camuflagem + Sprint/Stamina)
-      const satietyThreshold = this.maxEnergy * 0.72;
+      const satietyThreshold = this.maxEnergy * satietyRatio;
       const isCarnivoreAgent = (g.diet?.meat || 0) > 0.45;
       const isHungryCarnivore = isCarnivoreAgent && !targetX && this.energy < satietyThreshold;
 
@@ -1013,15 +1037,25 @@ export class Animal extends Organism {
 
             const remainingGrowth = bestPlant.growth - biteAmount;
             if (remainingGrowth < 0.08 || bestPlant.energy <= 4.0) {
-              const plantCell = engine.grid[bestPlant.r]?.[bestPlant.c];
-              if (plantCell && plantCell.plant === bestPlant) plantCell.plant = null;
-              if (engine.plantMetrics) engine.plantMetrics.grazingDeaths++;
-              if (plantCell) {
-                plantCell.addOrganicBiomass(Math.max(0, remainingGrowth) * 8.0);
+              const autoHomeo = engine.equilibriumSettings?.autoHomeostasis ?? true;
+              const resilience = engine.equilibriumSettings?.grazingResilience ?? 0.85;
+              if (autoHomeo && Math.random() < resilience) {
+                bestPlant.growth = 0.08;
+                bestPlant.energy = Math.max(8.0, bestPlant.energy);
+                bestPlant.hasFruit = false;
+                this.stateLabel = 'Pastando (Raiz Preservada)';
+              } else {
+                const plantCell = engine.grid[bestPlant.r]?.[bestPlant.c];
+                if (plantCell && plantCell.plant === bestPlant) plantCell.plant = null;
+                if (engine.plantMetrics) engine.plantMetrics.grazingDeaths++;
+                if (plantCell) {
+                  plantCell.addOrganicBiomass(Math.max(0, remainingGrowth) * 8.0);
+                }
+                bestPlant.alive = false;
+                const pIdx = engine.plants.indexOf(bestPlant);
+                if (pIdx !== -1) engine.plants.splice(pIdx, 1);
+                this.stateLabel = 'Arrancou raiz (Overgrazing)!';
               }
-              const pIdx = engine.plants.indexOf(bestPlant);
-              if (pIdx !== -1) engine.plants.splice(pIdx, 1);
-              this.stateLabel = 'Arrancou raiz (Overgrazing)!';
             } else {
               bestPlant.growth = Math.max(0.06, remainingGrowth);
               bestPlant.hasFruit = false;

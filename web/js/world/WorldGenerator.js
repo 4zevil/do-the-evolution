@@ -420,14 +420,29 @@ export class WorldGenerator {
 
   spawnSpeciesInClusters(name, genes, customImages, count, clusterCount = 3) {
     const engine = this.engine;
+    const isAquatic = (genes?.aquatic ?? 0.15) > 0.65;
     const validCells = [];
     for (let r = 0; r < engine.gridRows; r++) {
       for (let c = 0; c < engine.gridCols; c++) {
-        if (engine.grid[r][c].biome !== 'water') {
+        const isWater = engine.grid[r][c].biome === 'water';
+        if (isAquatic ? isWater : !isWater) {
           validCells.push({
             x: (c + 0.5) * engine.cellSize,
             y: (r + 0.5) * engine.cellSize
           });
+        }
+      }
+    }
+
+    if (validCells.length === 0 && isAquatic) {
+      for (let r = 0; r < engine.gridRows; r++) {
+        for (let c = 0; c < engine.gridCols; c++) {
+          if (engine.grid[r][c].biome !== 'water') {
+            validCells.push({
+              x: (c + 0.5) * engine.cellSize,
+              y: (r + 0.5) * engine.cellSize
+            });
+          }
         }
       }
     }
@@ -524,23 +539,45 @@ export class WorldGenerator {
     return { x: (engine.gridCols * engine.cellSize) / 2, y: (engine.gridRows * engine.cellSize) / 2 };
   }
 
+  findWaterCenter() {
+    const engine = this.engine;
+    let sumX = 0, sumY = 0, count = 0;
+    for (let r = 0; r < engine.gridRows; r++) {
+      for (let c = 0; c < engine.gridCols; c++) {
+        if (engine.grid[r][c].biome === 'water') {
+          sumX += (c + 0.5) * engine.cellSize;
+          sumY += (r + 0.5) * engine.cellSize;
+          count++;
+        }
+      }
+    }
+    if (count > 0) return { x: sumX / count, y: sumY / count };
+    return this.findLandCenter();
+  }
+
   spawnAnimal(name, genes, customImages, targetX = null, targetY = null) {
     const engine = this.engine;
+    const isAquatic = (genes?.aquatic ?? 0.15) > 0.65;
     let rx, ry;
     if (targetX !== null && targetY !== null) {
       rx = targetX;
       ry = targetY;
       const cr = Math.floor(ry / engine.cellSize);
       const cc = Math.floor(rx / engine.cellSize);
-      if (engine.grid[cr]?.[cc]?.biome === 'water') {
+      const inWater = engine.grid[cr]?.[cc]?.biome === 'water';
+      if (!isAquatic && inWater) {
         const { x: centerX, y: centerY } = this.findLandCenter();
+        rx = centerX;
+        ry = centerY;
+      } else if (isAquatic && !inWater) {
+        const { x: centerX, y: centerY } = this.findWaterCenter();
         rx = centerX;
         ry = centerY;
       }
     } else {
-      const land = this.findLandCenter();
-      rx = land.x;
-      ry = land.y;
+      const spawnCenter = isAquatic ? this.findWaterCenter() : this.findLandCenter();
+      rx = spawnCenter.x;
+      ry = spawnCenter.y;
     }
 
     const animalGenes = {
@@ -561,6 +598,8 @@ export class WorldGenerator {
 
     if (engine.tickCount === 0) {
       animal.age = Math.floor(Math.random() * 260);
+      animal.syncGrowthWithExternalAge();
+      animal.updateLifeStage();
     }
     engine.animals.push(animal);
     return animal;

@@ -77,7 +77,7 @@ export class SimulationEngine {
     this.worldGen = new WorldGenerator(this);
     this._renderer = new Renderer(this);
     this.meteor = new MeteorSystem(this);
-    this.climate = new ClimateSystem();
+    this.climate = new ClimateSystem(this);
     this.ecology = new EcologyManager(this);
 
     // Inicializa climateOffset a partir do sistema de clima
@@ -100,9 +100,9 @@ export class SimulationEngine {
   spawnAnimal(name, genes, customImages, x, y) { return this.worldGen.spawnAnimal(name, genes, customImages, x, y); }
 
   render() { return this._renderer.render(); }
-  updateStatsUI() { return this._renderer.updateStatsUI(); }
-  updateCensusUI() { return this._renderer.updateCensusUI(); }
-  updateInspectorUI() { return this._renderer.updateInspectorUI(); }
+  updateStatsUI() { return this._renderer.updateStatsUI?.(); }
+  updateCensusUI() { return this._renderer.updateCensusUI?.(); }
+  updateInspectorUI() { return this._renderer.updateInspectorUI?.(); }
 
   triggerMeteor(x, y) { return this.meteor.triggerMeteor(x, y); }
   applyMeteorPhysicalImpact(effect) { return this.meteor.applyMeteorPhysicalImpact(effect); }
@@ -120,15 +120,39 @@ export class SimulationEngine {
 
   // ── Lógica principal do motor ────────────────────────────
 
+  /**
+   * Resolve dimensões da grade (colunas x linhas) proporcionalmente ao slider #world-size (20..300).
+   * @param {number} gridSize
+   * @returns {{ cols: number, rows: number }}
+   */
+  static resolveGridDimensions(gridSize) {
+    const s = Math.max(20, Math.min(300, Number(gridSize) || 50));
+    return {
+      cols: Math.min(225, Math.max(16, Math.round(s * 0.75))),
+      rows: Math.min(150, Math.max(12, Math.round(s * 0.50)))
+    };
+  }
+
   init(canvas, worldConfig) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.worldConfig = worldConfig || {};
 
-    const sz = worldConfig.size || 'medium';
-    if (sz === 'small') { this.gridCols = 24; this.gridRows = 16; }
-    else if (sz === 'large') { this.gridCols = 40; this.gridRows = 28; }
-    else { this.gridCols = 32; this.gridRows = 22; }
+    const sl = Number(this.worldConfig.seasonLengthTicks);
+    this.seasonLength = (Number.isFinite(sl) && sl > 0)
+      ? Math.max(20, Math.min(600, Math.round(sl)))
+      : 120;
+
+    if (Number.isFinite(this.worldConfig.gridSize)) {
+      const dims = SimulationEngine.resolveGridDimensions(this.worldConfig.gridSize);
+      this.gridCols = dims.cols;
+      this.gridRows = dims.rows;
+    } else {
+      const sz = this.worldConfig.size || 'medium';
+      if (sz === 'small') { this.gridCols = 24; this.gridRows = 16; }
+      else if (sz === 'large') { this.gridCols = 40; this.gridRows = 28; }
+      else { this.gridCols = 32; this.gridRows = 22; }
+    }
 
     this.canvas.width = this.gridCols * this.cellSize;
     this.canvas.height = this.gridRows * this.cellSize;
@@ -141,8 +165,30 @@ export class SimulationEngine {
     this.speciesCatalog = [];
     this.speciesRegistry = {};
     this.spawnGroupCenters = [];
+    this.carcasses = [];
+    this.disasterEffects = [];
+    this.impactWinterTicks = 0;
+    this.hydrologyTimer = 0;
+    this.climate.reset();
+    this.plantMetrics = {
+      reproduced: 0,
+      nutrientDeaths: 0,
+      ageDeaths: 0,
+      floodDeaths: 0,
+      grazingDeaths: 0,
+      growthUpdates: 0,
+      growthBlocked: 0
+    };
+    this.animalMetrics = {
+      energyDeaths: 0,
+      ageDeaths: 0,
+      sickDeaths: 0,
+      healthyDeaths: 0,
+      juvenileDeaths: 0,
+      adultDeaths: 0
+    };
 
-    this.buildGrid(worldConfig.biome || 'fertile');
+    this.buildGrid(this.worldConfig.biome || 'fertile');
     const biomeStats = {};
     for (const row of this.grid) {
       for (const cell of row) {
@@ -343,7 +389,7 @@ export class SimulationEngine {
   }
 
   setSpeed(s) {
-    this.speed = Math.max(1, Math.min(10, s));
+    this.speed = Math.max(1, Math.min(20, s));
   }
 
   fastForward(ticks) {
@@ -588,7 +634,7 @@ export class SimulationEngine {
       const cell = this.grid[targetR]?.[targetC];
 
       if (cell) {
-        if (isWetPeriod && cell.biome === 'fertile' && !isFreezing) {
+        if (isWetPeriod && (cell.biome === 'fertile' || cell.biome === 'temperate') && !isFreezing) {
           let neighborWater = 0;
           [[1,0], [-1,0], [0,1], [0,-1]].forEach(([dr, dc]) => {
             if (this.grid[targetR + dr]?.[targetC + dc]?.biome === 'water') neighborWater++;
@@ -606,18 +652,20 @@ export class SimulationEngine {
               }
               cell.plant = null;
             }
+            this.createTerrainCache();
           }
         } else if (!isWetPeriod && cell.biome === 'water' && effectiveTemp > 0.1) {
           let neighborDry = 0;
           [[1,0], [-1,0], [0,1], [0,-1]].forEach(([dr, dc]) => {
             const b = this.grid[targetR + dr]?.[targetC + dc]?.biome;
-            if (b === 'dry' || b === 'fertile') neighborDry++;
+            if (['desert', 'savanna', 'dry', 'temperate', 'fertile'].includes(b)) neighborDry++;
           });
           if (neighborDry >= 2 && Math.random() < 0.35) {
             cell.biome = 'fertile';
             cell.moisture = 0.70;
             cell.maxSoilNitrogen = 120;
             cell.soilNitrogen = 50.0;
+            this.createTerrainCache();
           }
         }
       }
@@ -637,6 +685,9 @@ export class SimulationEngine {
       const cell = this.grid[carcass.r]?.[carcass.c];
       carcass.tick(cell);
       if (!carcass.alive) {
+        if (cell && cell.carcass === carcass) {
+          cell.carcass = null;
+        }
         this.carcasses.splice(idx, 1);
       }
     }
@@ -690,9 +741,14 @@ export class SimulationEngine {
             }
           });
 
+          const seedlingSpeciesName = templateSpecies ? templateSpecies.name : 'Grama Pioneira';
+          if (!templateSpecies) {
+            this.registerSpecies(seedlingSpeciesName, 'plant', seedlingGenes);
+          }
+
           const seedling = new Plant(
             'plant_' + Math.random().toString(36).substr(2, 9),
-            templateSpecies ? templateSpecies.name : 'Grama Pioneira',
+            seedlingSpeciesName,
             randR, randC,
             this.cellSize,
             seedlingGenes,
@@ -725,7 +781,8 @@ export class SimulationEngine {
         const cr = Math.max(0, Math.min(this.gridRows - 1, Math.floor(dead.y / this.cellSize)));
         const cc = Math.max(0, Math.min(this.gridCols - 1, Math.floor(dead.x / this.cellSize)));
 
-        if (this.grid[cr]?.[cc]) {
+        const targetCell = this.grid[cr]?.[cc];
+        if (targetCell) {
           const carcassEnergy = dead.carcassEnergy ?? (25.0 + (dead.genes.size || 0.5) * 50.0);
           const carcass = new Carcass(
             'carcass_' + Math.random().toString(36).substr(2, 9),
@@ -736,7 +793,10 @@ export class SimulationEngine {
             carcassEnergy,
             dead.genes
           );
-          this.grid[cr][cc].carcass = carcass;
+          const existingCarcass = targetCell.carcass;
+          if (!existingCarcass || !existingCarcass.alive || existingCarcass.remainingEnergy <= 0) {
+            targetCell.carcass = carcass;
+          }
           this.carcasses.push(carcass);
         }
       }

@@ -122,6 +122,14 @@ export class Plant extends Organism {
       this.consumeEnergy(0.18);
     }
 
+    if (cell.moisture > 0.78 && this.growth > 0.35) {
+      const parasiteChance = 0.015 * (1.0 - (g.parasiteResistance ?? 0.5));
+      if (Math.random() < parasiteChance) {
+        this.consumeEnergy(0.35);
+        this.growth = Math.max(0.05, this.growth - 0.01);
+      }
+    }
+
     // Mortalidade por senescência ou inanição de nutrientes
     if (this.age >= plantMaxAge || this.energy <= 0) {
       if (plantMetrics) {

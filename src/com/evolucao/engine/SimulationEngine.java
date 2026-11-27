@@ -430,6 +430,7 @@ public class SimulationEngine {
                     : (25.0 + dead.getSize() * 50.0);
                 carcasses.add(new Carcass(
                     "c_" + UUID.randomUUID().toString().substring(0, 8),
+                    dead.getSpeciesName(),
                     dead.getX(),
                     dead.getY(),
                     r, c,
@@ -506,10 +507,13 @@ public class SimulationEngine {
         if (animal.getEnergy() < hungerThreshold) {
 
             // A. Necrofagia
-            double carcassThreshold = isCarnivore ? 85.0 : 25.0;
+            boolean isScavenger = animal.getCarcassDiet() >= 0.35;
+            double carcassThreshold = isScavenger
+                ? (animal.getMaxEnergy() * 0.80)
+                : (isCarnivore ? 85.0 : 25.0);
             if (animal.getCarcassDiet() > 0.08 && animal.getEnergy() < carcassThreshold) {
                 Carcass bestCarcass = null;
-                double minCDist = Math.min(viewDist, 60.0);
+                double minCDist = isScavenger ? (viewDist * 1.35) : Math.min(viewDist, 60.0);
                 for (Carcass c : carcasses) {
                     if (!c.isAlive() || c.getRemainingEnergy() <= 0.0) continue;
                     double d = animal.distanceTo(c);
@@ -1186,7 +1190,7 @@ public class SimulationEngine {
             if (dist <= craterRadiusPx) {
                 int ar = clampInt((int) (a.getY() / CELL_SIZE), 0, rows - 1);
                 int ac = clampInt((int) (a.getX() / CELL_SIZE), 0, cols - 1);
-                carcasses.add(new Carcass("c_" + UUID.randomUUID().toString().substring(0, 8), a.getX(), a.getY(), ar, ac, 20.0));
+                carcasses.add(new Carcass("c_" + UUID.randomUUID().toString().substring(0, 8), a.getSpeciesName(), a.getX(), a.getY(), ar, ac, 20.0));
                 a.setAlive(false);
                 it.remove();
             } else if (dist <= shockRadiusPx) {

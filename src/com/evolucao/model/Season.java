@@ -5,9 +5,9 @@ package com.evolucao.model;
  */
 public enum Season {
     SPRING("Primavera", "🌸", 0.0, 1.5, 1.4, 1.0),
-    SUMMER("Verão", "☀️", 0.8, 0.5, 1.0, 1.3),
-    AUTUMN("Outono", "🍂", -0.2, 1.0, 0.8, 1.0),
-    WINTER("Inverno", "❄️", -0.8, 0.4, 0.2, 1.6);
+    SUMMER("Verão", "☀️", 0.8, 0.6, 1.7, 1.2),
+    AUTUMN("Outono", "🍂", -0.2, 1.1, 0.9, 1.0),
+    WINTER("Inverno", "❄️", -0.7, 0.5, 0.6, 1.35);
 
     private final String name;
     private final String icon;

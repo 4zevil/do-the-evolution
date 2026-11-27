@@ -36,11 +36,14 @@ export class Carcass extends Entity {
     }
   }
 
-  consumeBite(amount) {
+  consumeBite(amount, cell = null) {
     const bite = Math.min(this.remainingEnergy, amount);
     this.remainingEnergy -= bite;
     if (this.remainingEnergy <= 0) {
       this.alive = false;
+      if (cell && cell.carcass === this) {
+        cell.carcass = null;
+      }
     }
     return bite;
   }

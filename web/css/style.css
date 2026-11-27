@@ -1034,7 +1034,8 @@ body {
   justify-content: space-between;
 }
 .census-name {
-  max-width: 110px;
+  display: block;
+  max-width: 145px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1645,8 +1646,8 @@ body {
   padding: 3px 7px;
   border-radius: 6px;
   border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
+  background: var(--bg-card);
+  color: var(--text-main);
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
 }

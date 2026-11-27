@@ -6,11 +6,11 @@ package com.evolucao.model;
  */
 public enum BiomeType {
     WATER("water", "Água", 1.0, 1.0, 0.0, -0.05, "#1a4a7a"),
-    WETLAND("wetland", "Área Úmida / Pântano", 0.85, 0.92, 95.0, 0.05, "#2a6655"),
-    FERTILE_SOIL("fertile", "Solo Fértil", 0.75, 0.75, 120.0, 0.0, "#2d6a3f"),
-    TUNDRA("tundra", "Tundra Gelada", 0.45, 0.60, 55.0, -0.45, "#3d5a72"),
-    DRY_SOIL("arid", "Solo Arenoso/Seco", 0.20, 0.20, 45.0, 0.35, "#7a5c2e"),
-    ROCKY_SOIL("rocky", "Solo Rochoso", 0.35, 0.30, 25.0, -0.10, "#4a4a4a");
+    WETLAND("wetland", "Área Úmida / Pântano", 0.88, 0.94, 105.0, 0.05, "#256054"),
+    FERTILE_SOIL("fertile", "Solo Fértil", 0.68, 0.78, 120.0, 0.0, "#2d6a3f"),
+    TUNDRA("tundra", "Tundra Gelada", 0.45, 0.48, 55.0, -0.55, "#486b84"),
+    DRY_SOIL("arid", "Solo Arenoso/Seco", 0.20, 0.20, 38.0, 0.60, "#b58d4c"),
+    ROCKY_SOIL("rocky", "Solo Rochoso", 0.22, 0.22, 25.0, -0.15, "#52565a");
 
     private final String key;
     private final String displayName;

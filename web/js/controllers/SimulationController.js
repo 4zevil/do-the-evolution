@@ -388,8 +388,11 @@ export class SimulationController {
   static resetClimate() {
     const engine = window.engine;
     if (typeof engine === 'undefined') return;
-    engine.climateOffset = 0.0;
-    engine.shiftClimate(0);
+    if (engine.climate?.reset) {
+      engine.climate.reset();
+    } else {
+      engine.climateOffset = 0.0;
+    }
     UIController.toast('🌡️ Temperatura climática resetada para o padrão natural.');
     SimulationController.updateClimateButtonStates();
     if (!engine.isRunning) engine.updateStatsUI();

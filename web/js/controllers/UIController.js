@@ -321,7 +321,7 @@ export class UIController {
                onclick="engine.toggleHighlightSpecies('${UIController.escapeHtml(jsArg)}')"
                title="Clique para destacar todos os exemplares de ${safeName}"
                style="cursor:pointer; padding:4px 6px; border-radius:6px; margin-bottom:3px; transition:all .15s; ${isHighlighted ? `background:rgba(255,255,255,0.12); box-shadow:0 0 0 1.5px ${sp.color};` : ''} ${isExtinct ? 'opacity:0.35;filter:grayscale(1);' : ''}">
-            <span class="census-name" title="${safeName}" style="display:flex;align-items:center;gap:4px;">
+            <span class="census-name" title="${safeName}">
               ${isHighlighted ? '👁️ ' : ''}${safeName}
             </span>
             <div class="census-bar-wrap">
@@ -351,7 +351,7 @@ export class UIController {
                onclick="engine.toggleHighlightSpecies('${UIController.escapeHtml(jsArg)}')"
                title="Clique para destacar os vegetais de ${safeName}"
                style="cursor:pointer; padding:4px 6px; border-radius:6px; margin-bottom:3px; transition:all .15s; ${isHighlighted ? `background:rgba(255,255,255,0.12); box-shadow:0 0 0 1.5px ${sp.color};` : ''} ${isExtinct ? 'opacity:0.35;filter:grayscale(1);' : ''}">
-            <span class="census-name" title="${safeName}" style="display:flex;align-items:center;gap:4px;">
+            <span class="census-name" title="${safeName}">
               ${isHighlighted ? '👁️ ' : ''}${safeName}
             </span>
             <div class="census-bar-wrap">
@@ -425,10 +425,9 @@ export class UIController {
       const ar = Math.max(0, Math.min(engine.gridRows - 1, Math.floor(data.y / engine.cellSize)));
       const ac = Math.max(0, Math.min(engine.gridCols - 1, Math.floor(data.x / engine.cellSize)));
       const cell = engine.grid[ar]?.[ac];
-      let localTemp = baseEnvTemp;
-      if (cell && typeof cell.temperature === 'number') {
-        localTemp = Math.abs(cell.temperature) > 3 ? (cell.temperature - 18) / 16 : cell.temperature;
-      }
+      const localTemp = engine.climate?.getCellTemperature
+        ? engine.climate.getCellTemperature(cell, curSeason)
+        : (baseEnvTemp + (cell?.localTempOffset ?? 0));
       const thermalInfo = UIController.getThermalCompatibilityInfo(g.thermal, localTemp);
 
       // Estado fisiológico/comportamental
@@ -507,10 +506,9 @@ export class UIController {
       }
 
       // Cálculo exato dos fatores da Lei do Mínimo de Liebig (espelhando Plant.js)
-      let localTemp = baseEnvTemp;
-      if (cell && typeof cell.temperature === 'number') {
-        localTemp = Math.abs(cell.temperature) > 3 ? (cell.temperature - 18) / 16 : cell.temperature;
-      }
+      const localTemp = engine.climate?.getCellTemperature
+        ? engine.climate.getCellTemperature(cell, curSeason)
+        : (baseEnvTemp + (cell?.localTempOffset ?? 0));
       const thermalInfo = UIController.getThermalCompatibilityInfo(g.thermal, localTemp);
 
       const impactSunFactor = engine.impactWinterTicks > 0 ? 0.35 : 1.0;
