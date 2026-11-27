@@ -30,6 +30,9 @@ export const STARTER_ANIMALS = [
       gestation: 0.25,
       offspringCount: 0.80,
       aggression: 0.10,
+      sociability: 0.72,
+      parentalCare: 0.45,
+      breedingSeason: 0.25,
       health: 0.45,
       thermal: 0.0,
       colorHue: 40,
@@ -51,6 +54,9 @@ export const STARTER_ANIMALS = [
       gestation: 0.45,
       offspringCount: 0.40,
       aggression: 0.75,
+      sociability: 0.78,
+      parentalCare: 0.75,
+      breedingSeason: 0.0,
       health: 0.65,
       thermal: 0.0,
       colorHue: 15,
@@ -89,18 +95,27 @@ export class WorldCreatorController {
   };
 
   static getSpeciesThumbnail(type, sp) {
-    if (sp.thumbnail) return sp.thumbnail;
-    const offscreen = document.createElement('canvas');
-    offscreen.width = 44;
-    offscreen.height = 44;
-    const ctx = offscreen.getContext('2d');
-    ctx.clearRect(0, 0, 44, 44);
-    if (type === 'animal' && typeof window.drawCreature === 'function') {
-      window.drawCreature(ctx, sp.genes, 22, 22, 0.38, sp.customImages || {});
-    } else if (typeof window.drawPlant === 'function') {
-      window.drawPlant(ctx, sp.genes, 22, 28, 0.36, sp.customImages || {});
-    }
-    sp.thumbnail = offscreen.toDataURL();
+    if (sp.thumbnail && sp._thumbFresh) return sp.thumbnail;
+    const renderThumb = () => {
+      const offscreen = document.createElement('canvas');
+      offscreen.width = 44;
+      offscreen.height = 44;
+      const ctx = offscreen.getContext('2d');
+      ctx.clearRect(0, 0, 44, 44);
+      const onLoaded = () => {
+        renderThumb();
+        const imgEl = document.querySelector(`#species-card-${type}-${sp.id} .species-card-thumb img`);
+        if (imgEl && sp.thumbnail) imgEl.src = sp.thumbnail;
+      };
+      if (type === 'animal' && typeof window.drawCreature === 'function') {
+        window.drawCreature(ctx, sp.genes, 22, 22, 0.38, sp.customImages || {}, onLoaded);
+      } else if (typeof window.drawPlant === 'function') {
+        window.drawPlant(ctx, sp.genes, 22, 28, 0.36, sp.customImages || {}, onLoaded);
+      }
+      sp.thumbnail = offscreen.toDataURL();
+      sp._thumbFresh = true;
+    };
+    renderThumb();
     return sp.thumbnail;
   }
 

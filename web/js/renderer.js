@@ -1,6 +1,7 @@
 // ====================================================
 //  RENDERER.JS — Desenho de Criaturas, Plantas e Biomas
-//  Suporta renderização procedural e imagens customizadas
+//  Alinhado com a arte vetorial paramétrica do motor (systems/Renderer.js)
+//  Suporta renderização vetorial atualizada e imagens customizadas
 // ====================================================
 
 const ImageCache = {
@@ -30,56 +31,86 @@ const ImageCache = {
   }
 };
 
+function _drawEyePair(ctx, ex, ey, eyeR, scleraColor, pupilColor) {
+  for (let s = -1; s <= 1; s += 2) {
+    const yPos = s * ey;
+    ctx.fillStyle = scleraColor;
+    ctx.beginPath();
+    ctx.arc(ex, yPos, eyeR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = pupilColor;
+    ctx.beginPath();
+    ctx.arc(ex + eyeR * 0.28, yPos, eyeR * 0.56, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(ex + eyeR * 0.42, yPos - eyeR * 0.22, eyeR * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 /**
- * Desenha uma criatura (Animal) no Canvas.
- * Se houver imagens em customImages (body, limbs, jaw, eyes, detail),
- * usa as imagens importadas escalando-as dinamicamente pelos genes.
+ * Desenha uma criatura (Animal) no Canvas (Preview de Criação & Miniaturas de Seleção).
+ * Usa a mesma morfologia vetorial paramétrica do motor (systems/Renderer.js)
+ * e suporta imagens customizadas por camada quando fornecidas.
  */
 function drawCreature(ctx, genes = {}, cx = 0, cy = 0, scale = 1, customImages = {}, onImgLoaded = null) {
   if (!ctx) return;
   genes = genes || {};
   customImages = customImages || {};
 
-  const {
-    size = 0.5,
-    carnivore = (genes.diet?.meat ?? 0.3),
-    plant = (genes.diet?.plant ?? 0.6),
-    speed = 0.5,
-    perception = 0.5,
-    health = 0.5,
-    thermal = 0.0,
-    colorHue = 120,
-    aggression = 0.3
-  } = genes;
+  const size = genes.size ?? 0.5;
+  const speed = genes.speed ?? 0.5;
+  const perception = genes.perception ?? 0.5;
+  const health = genes.health ?? 0.5;
+  const aggression = genes.aggression ?? 0.3;
+  const aquatic = genes.aquatic ?? 0.15;
+  const thermal = genes.thermal ?? 0.0;
+  const hue = genes.colorHue ?? 120;
 
-  const bodyR = (20 + size * 26) * scale;
-  const saturation = 60 + carnivore * 30;
-  const lightness  = 35 + health * 20;
-  const bodyColor  = `hsl(${colorHue}, ${saturation}%, ${lightness}%)`;
-  const darkBody   = `hsl(${colorHue}, ${saturation}%, ${lightness * 0.6}%)`;
-  const eyeGlow    = `hsl(${colorHue}, 85%, 70%)`;
+  const diet = genes.diet;
+  const meat = diet ? (diet.meat ?? 0.05) : 0.05;
+  const plant = diet ? (diet.plant ?? 0.85) : 0.85;
+  const carcass = diet ? (diet.carcass ?? 0.10) : 0.10;
 
-  let borderColor;
-  if (thermal > 0.3)       borderColor = '#ffa65799';
-  else if (thermal < -0.3) borderColor = '#79c0ff99';
-  else                     borderColor = '#3fb95066';
+  const isScavenger = (carcass >= 0.35) || (carcass > meat && carcass > plant);
+  const isCarnivore = !isScavenger && (meat > 0.45 || (meat > plant && meat >= 0.35));
+
+  const baseSat = (62 + meat * 26) | 0;
+  const baseLight = (36 + health * 16) | 0;
+  const bodyColor = `hsl(${hue}, ${baseSat}%, ${baseLight}%)`;
+  const limbColor = `hsl(${hue}, ${Math.max(14, baseSat - 10)}%, ${Math.max(16, baseLight - 14)}%)`;
+  const plateColor = `hsl(${hue}, ${Math.max(12, baseSat - 14)}%, ${Math.max(14, baseLight - 19)}%)`;
+  const armored = health > 0.55 || aggression > 0.50;
+  const outlineColor = armored
+    ? `hsl(${hue}, ${baseSat}%, ${Math.max(11, baseLight - 24)}%)`
+    : `hsl(${hue}, ${baseSat}%, ${Math.max(15, baseLight - 16)}%)`;
+
+  const baseR = (6.0 + size * 6.5) * 3.1 * scale;
+  const elongation = 1.02 + speed * 0.58;
+  const rx = baseR * elongation;
+  const ry = baseR * (0.90 - speed * 0.18);
+
+  const limbsImg = ImageCache.get(customImages.limbs, onImgLoaded);
+  const bodyImg = ImageCache.get(customImages.body, onImgLoaded);
+  const jawImg = ImageCache.get(customImages.jaw, onImgLoaded);
+  const eyesImg = ImageCache.get(customImages.eyes, onImgLoaded);
+  const detailImg = ImageCache.get(customImages.detail, onImgLoaded);
 
   ctx.save();
   ctx.translate(cx, cy);
 
-  // ── 1. MEMBROS / PATAS
-  const legLen = (12 + speed * 26) * scale;
-  const limbsImg = ImageCache.get(customImages.limbs, onImgLoaded);
-
+  // ── CAMADA 1: Locomoção (Nadadeiras/Cauda ou Patas) ──
   if (limbsImg) {
-    const limbW = (18 + speed * 16) * scale;
-    const limbH = legLen;
-    // Desenha 4 patas nos 4 cantos
+    const limbW = baseR * (0.7 + speed * 0.5);
+    const limbH = baseR * (0.65 + speed * 0.45);
     const offsets = [
-      { x: -bodyR * 0.6, y: -bodyR * 0.65, rot: -0.5 },
-      { x:  bodyR * 0.6, y: -bodyR * 0.65, rot:  0.5 },
-      { x: -bodyR * 0.6, y:  bodyR * 0.65, rot: -2.6 },
-      { x:  bodyR * 0.6, y:  bodyR * 0.65, rot:  2.6 }
+      { x: rx * 0.45, y: -ry * 0.72, rot: -0.5 },
+      { x: rx * 0.45, y:  ry * 0.72, rot:  0.5 },
+      { x: -rx * 0.45, y: -ry * 0.72, rot: -2.6 },
+      { x: -rx * 0.45, y:  ry * 0.72, rot:  2.6 }
     ];
     offsets.forEach(pos => {
       ctx.save();
@@ -88,321 +119,336 @@ function drawCreature(ctx, genes = {}, cx = 0, cy = 0, scale = 1, customImages =
       ctx.drawImage(limbsImg, -limbW / 2, 0, limbW, limbH);
       ctx.restore();
     });
+  } else if (aquatic > 0.5) {
+    const tailLen = baseR * (0.72 + speed * 0.38);
+    const tailTipX = -rx - tailLen;
+    const flukeSpan = baseR * 0.44;
+
+    ctx.fillStyle = limbColor;
+    ctx.beginPath();
+    ctx.moveTo(-rx * 0.72, -ry * 0.30);
+    ctx.quadraticCurveTo(-rx * 1.10, 0, tailTipX - flukeSpan * 0.35, -flukeSpan);
+    ctx.lineTo(tailTipX + baseR * 0.18, 0);
+    ctx.lineTo(tailTipX - flukeSpan * 0.35, flukeSpan);
+    ctx.quadraticCurveTo(-rx * 1.10, 0, -rx * 0.72, ry * 0.30);
+    ctx.closePath();
+    ctx.fill();
+
+    const finLen = baseR * (0.55 + speed * 0.22);
+    const finWid = baseR * 0.25;
+    for (let s = -1; s <= 1; s += 2) {
+      const bx = rx * 0.15;
+      const by = s * ry * 0.78;
+      const tipX = bx - finLen * 0.65;
+      const tipY = by + s * finLen * 0.72;
+      ctx.beginPath();
+      ctx.moveTo(bx + finWid * 0.4, by);
+      ctx.quadraticCurveTo(bx - finLen * 0.15, tipY, tipX, tipY);
+      ctx.quadraticCurveTo(bx - finLen * 0.45, by + s * finWid * 0.3, bx - finWid * 0.5, by);
+      ctx.closePath();
+      ctx.fill();
+    }
   } else {
-    // Procedural: Adapta patas normais para nadadeiras/remos conforme o índice aquático
-    const aquatic = genes.aquatic ?? 0.15;
-    ctx.strokeStyle = darkBody;
-    ctx.lineWidth   = (2.5 + size * 2) * scale;
-    ctx.lineCap     = 'round';
-
-    for (let i = 0; i < 4; i++) {
-      const angle = (i * Math.PI / 2) + 0.45;
-      const lx = Math.cos(angle) * bodyR * 0.75;
-      const ly = Math.sin(angle) * bodyR * 0.75;
-      const curLegLen = legLen * (aquatic > 0.6 ? 0.7 : 1.0);
-
+    ctx.strokeStyle = limbColor;
+    ctx.lineWidth = Math.max(1.4, baseR * 0.22);
+    ctx.lineCap = 'round';
+    if (!isScavenger && !isCarnivore) {
+      ctx.fillStyle = limbColor;
       ctx.beginPath();
-      ctx.moveTo(lx, ly);
-      ctx.lineTo(lx + Math.cos(angle) * curLegLen, ly + Math.sin(angle) * curLegLen);
+      ctx.arc(-rx * 0.96, 0, baseR * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const tLen = baseR * (0.50 + speed * 0.32);
+      ctx.beginPath();
+      ctx.moveTo(-rx * 0.85, 0);
+      ctx.quadraticCurveTo(-rx - tLen * 0.5, baseR * 0.12, -rx - tLen, baseR * 0.18);
       ctx.stroke();
+    }
 
+    const legReach = baseR * (0.34 + speed * 0.24);
+    const pawR = Math.max(1.2, baseR * 0.16);
+    ctx.strokeStyle = limbColor;
+    ctx.fillStyle = limbColor;
+    ctx.lineWidth = Math.max(1.3, baseR * 0.20);
+    for (let s = -1; s <= 1; s += 2) {
+      const fx = rx * 0.40;
+      const fy = s * ry * 0.72;
+      const fex = fx + baseR * 0.18;
+      const fey = fy + s * legReach;
       ctx.beginPath();
-      if (aquatic > 0.5) {
-        // Formato achatado de nadadeira
-        ctx.ellipse(lx + Math.cos(angle) * curLegLen, ly + Math.sin(angle) * curLegLen, (4 + size * 3) * scale, (2 + aquatic * 4) * scale, angle, 0, Math.PI * 2);
-      } else {
-        ctx.arc(lx + Math.cos(angle) * curLegLen, ly + Math.sin(angle) * curLegLen, (2.5 + size * 2) * scale, 0, Math.PI * 2);
-      }
-      ctx.fillStyle = darkBody;
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fex, fey);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(fex, fey, pawR, 0, Math.PI * 2);
+      ctx.fill();
+
+      const hx = -rx * 0.44;
+      const hy = s * ry * 0.70;
+      const hex = hx - baseR * 0.22;
+      const hey = hy + s * legReach;
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.lineTo(hex, hey);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(hex, hey, pawR, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  // ── 2. DETALHES / COBERTURA / ESPINHOS (atrás ou sob o corpo)
-  const detailImg = ImageCache.get(customImages.detail, onImgLoaded);
-  if (detailImg) {
-    const detW = bodyR * 2.2;
-    const detH = bodyR * 1.8;
-    ctx.drawImage(detailImg, -detW / 2, -detH / 2, detW, detH);
-  } else {
-    // Espinhos procedurais (agressividade e carnívoro)
-    if (aggression > 0.45 || carnivore > 0.55) {
-      const spineCount = Math.round(4 + aggression * 6 + carnivore * 3);
-      const spineLen   = (6 + aggression * 14 + carnivore * 8) * scale;
-      ctx.strokeStyle  = `hsl(${colorHue}, 30%, 20%)`;
-      ctx.lineWidth    = 1.8 * scale;
-      for (let i = 0; i < spineCount; i++) {
-        const a = (i / spineCount) * Math.PI * 2;
-        const sx = Math.cos(a) * bodyR;
-        const sy = Math.sin(a) * bodyR * 0.8;
-        ctx.beginPath();
-        ctx.moveTo(sx * 0.9, sy * 0.9);
-        ctx.lineTo(sx + Math.cos(a) * spineLen, sy + Math.sin(a) * spineLen);
-        ctx.stroke();
-      }
-    }
-    // Pelagem para o frio
-    if (thermal < -0.3) {
-      const furOpacity = Math.min((-thermal - 0.3) * 1.5, 0.7);
-      ctx.strokeStyle = `rgba(180, 215, 255, ${furOpacity})`;
-      ctx.lineWidth   = 2 * scale;
-      for (let i = 0; i < 10; i++) {
-        const a = (i / 10) * Math.PI * 2;
-        const fx = Math.cos(a) * bodyR * 0.65;
-        const fy = Math.sin(a) * bodyR * 0.55;
-        ctx.beginPath();
-        ctx.moveTo(fx, fy);
-        ctx.lineTo(fx + Math.cos(a + 0.4) * 8 * scale, fy + Math.sin(a + 0.4) * 8 * scale);
-        ctx.stroke();
-      }
-    }
-  }
-
-  // ── 3. CORPO
-  const bodyImg = ImageCache.get(customImages.body, onImgLoaded);
+  // ── CAMADA 2: Corpo & Placas Dorsais ──
   if (bodyImg) {
-    const bW = bodyR * 2.2;
-    const bH = bodyR * 1.8;
-    ctx.drawImage(bodyImg, -bW / 2, -bH / 2, bW, bH);
-    // Borda indicadora de temperatura/clima
-    ctx.beginPath();
-    ctx.ellipse(0, 0, bodyR, bodyR * 0.8, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = borderColor;
-    ctx.lineWidth = 3 * scale;
-    ctx.stroke();
+    ctx.drawImage(bodyImg, -rx, -ry, rx * 2, ry * 2);
   } else {
-    // Procedural
-    ctx.beginPath();
-    ctx.ellipse(0, 0, bodyR, bodyR * 0.8, 0, 0, Math.PI * 2);
     ctx.fillStyle = bodyColor;
-    ctx.fill();
+    ctx.strokeStyle = outlineColor;
+    ctx.lineWidth = armored ? Math.max(1.6, (1.8 + (health + aggression) * 0.85) * scale) : Math.max(1.1, 1.15 * scale);
 
-    ctx.strokeStyle = borderColor;
-    ctx.lineWidth   = 3.5 * scale;
+    ctx.beginPath();
+    ctx.moveTo(rx, 0);
+    ctx.bezierCurveTo(rx * 0.95, -ry * 0.85, rx * 0.15, -ry * 1.05, -rx * 0.42, -ry * 0.86);
+    ctx.bezierCurveTo(-rx * 0.88, -ry * 0.65, -rx * 1.02, -ry * 0.25, -rx, 0);
+    ctx.bezierCurveTo(-rx * 1.02, ry * 0.25, -rx * 0.88, ry * 0.65, -rx * 0.42, ry * 0.86);
+    ctx.bezierCurveTo(rx * 0.15, ry * 1.05, rx * 0.95, ry * 0.85, rx, 0);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
-  }
 
-  // ── 4. MANDÍBULA / BOCA
-  const jawSize = (5 + carnivore * 18) * scale;
-  const jawImg = ImageCache.get(customImages.jaw, onImgLoaded);
-  ctx.save();
-  ctx.translate(bodyR * 0.72, 0);
-
-  if (jawImg) {
-    const jW = jawSize * 1.6;
-    const jH = jawSize * 1.2;
-    ctx.drawImage(jawImg, -jW * 0.3, -jH / 2, jW, jH);
-  } else {
-    // Procedural
-    ctx.fillStyle = `hsl(${colorHue + 15}, 65%, 22%)`;
-    ctx.beginPath();
-    ctx.ellipse(0, -jawSize * 0.4, jawSize * 0.65, jawSize * 0.4, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(0,  jawSize * 0.4, jawSize * 0.65, jawSize * 0.4, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (carnivore > 0.45) {
-      ctx.fillStyle = '#ffffff';
-      for (let t = -1; t <= 1; t++) {
+    if (armored) {
+      const plateCount = (health > 0.72 || aggression > 0.72) ? 4 : 3;
+      const plateW = rx * 0.18;
+      const plateH = ry * (0.42 + Math.max(health, aggression) * 0.18);
+      ctx.fillStyle = plateColor;
+      for (let p = 0; p < plateCount; p++) {
+        const px = -rx * 0.48 + p * (rx * 0.26);
         ctx.beginPath();
-        ctx.moveTo(-jawSize * 0.2 + t * jawSize * 0.3, 0);
-        ctx.lineTo(-jawSize * 0.2 + t * jawSize * 0.3 + jawSize * 0.1, -jawSize * 0.4);
-        ctx.lineTo(-jawSize * 0.2 + t * jawSize * 0.3 + jawSize * 0.2, 0);
+        ctx.moveTo(px + plateW, 0);
+        ctx.lineTo(px - plateW * 0.4, -plateH);
+        ctx.lineTo(px - plateW * 0.9, 0);
+        ctx.lineTo(px - plateW * 0.4, plateH);
+        ctx.closePath();
         ctx.fill();
       }
     }
+
+    if (Math.abs(thermal) > 0.35) {
+      ctx.strokeStyle = thermal > 0 ? 'rgba(255, 178, 86, 0.45)' : 'rgba(145, 208, 255, 0.50)';
+      ctx.lineWidth = Math.max(1.2, 1.4 * scale);
+      ctx.beginPath();
+      ctx.moveTo(-rx * 0.45, 0);
+      ctx.lineTo(rx * 0.18, 0);
+      ctx.stroke();
+    }
   }
-  ctx.restore();
 
-  // ── 5. OLHOS
-  const eyeR = (3.5 + perception * 10) * scale;
-  const eyesImg = ImageCache.get(customImages.eyes, onImgLoaded);
-  const eyeOffY = bodyR * 0.45;
-  const eyeOffX = bodyR * 0.38;
+  // ── CAMADA 3: Cabeça, Boca e Olhos ──
+  if (jawImg) {
+    const jSize = baseR * 0.85;
+    ctx.drawImage(jawImg, rx * 0.65, -jSize / 2, jSize, jSize);
+  } else if (isScavenger) {
+    const beakBaseX = rx * 0.84;
+    const beakTipX = rx * 1.30;
+    ctx.fillStyle = '#b7976b';
+    ctx.strokeStyle = '#5c462f';
+    ctx.lineWidth = Math.max(0.9, 0.9 * scale);
+    ctx.beginPath();
+    ctx.moveTo(beakBaseX, -ry * 0.26);
+    ctx.quadraticCurveTo(beakTipX, -ry * 0.05, beakTipX * 1.02, ry * 0.16);
+    ctx.quadraticCurveTo(beakBaseX + baseR * 0.18, ry * 0.20, beakBaseX, ry * 0.24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
 
-  if (eyesImg) {
-    const eSize = eyeR * 2.2;
-    ctx.drawImage(eyesImg, eyeOffX - eSize/2, -eyeOffY - eSize/2, eSize, eSize);
-    ctx.drawImage(eyesImg, eyeOffX - eSize/2,  eyeOffY - eSize/2, eSize, eSize);
+    ctx.strokeStyle = outlineColor;
+    ctx.lineWidth = Math.max(1.0, 1.05 * scale);
+    for (let s = -1; s <= 1; s += 2) {
+      ctx.beginPath();
+      ctx.moveTo(rx * 0.62, s * ry * 0.35);
+      ctx.quadraticCurveTo(rx * 0.96, s * ry * 0.72, rx * 1.12, s * ry * 0.88);
+      ctx.stroke();
+      ctx.fillStyle = '#e3b341';
+      ctx.beginPath();
+      ctx.arc(rx * 1.12, s * ry * 0.88, Math.max(1.0, baseR * 0.09), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (isCarnivore) {
+    ctx.fillStyle = limbColor;
+    ctx.beginPath();
+    ctx.moveTo(rx * 0.78, -ry * 0.34);
+    ctx.lineTo(rx * 1.12, -ry * 0.14);
+    ctx.lineTo(rx * 1.12, ry * 0.14);
+    ctx.lineTo(rx * 0.78, ry * 0.34);
+    ctx.closePath();
+    ctx.fill();
+
+    const fangL = baseR * 0.24;
+    ctx.fillStyle = '#f0f6fc';
+    for (let s = -1; s <= 1; s += 2) {
+      ctx.beginPath();
+      ctx.moveTo(rx * 0.98, s * ry * 0.16);
+      ctx.lineTo(rx * 0.98 + fangL, s * ry * 0.21);
+      ctx.lineTo(rx * 0.94, s * ry * 0.27);
+      ctx.closePath();
+      ctx.fill();
+    }
   } else {
-    [-1, 1].forEach(side => {
-      const ex = eyeOffX, ey = side * eyeOffY;
-      ctx.beginPath();
-      ctx.arc(ex, ey, eyeR, 0, Math.PI * 2);
-      ctx.fillStyle = '#161b22';
-      ctx.fill();
+    ctx.fillStyle = limbColor;
+    ctx.beginPath();
+    ctx.ellipse(rx * 0.88, 0, baseR * 0.24, ry * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
 
-      ctx.beginPath();
-      ctx.arc(ex + eyeR * 0.2, ey, eyeR * 0.55, 0, Math.PI * 2);
-      ctx.fillStyle = eyeGlow;
-      ctx.fill();
+    ctx.fillStyle = '#161b22';
+    ctx.beginPath();
+    ctx.arc(rx * 0.98, -ry * 0.10, Math.max(0.8, baseR * 0.06), 0, Math.PI * 2);
+    ctx.arc(rx * 0.98, ry * 0.10, Math.max(0.8, baseR * 0.06), 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-      ctx.beginPath();
-      ctx.arc(ex + eyeR * 0.35, ey - eyeR * 0.3, eyeR * 0.22, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-    });
+  const eyeR = Math.max(1.4, (1.35 + perception * 1.35) * 2.4 * scale);
+  if (eyesImg) {
+    ctx.drawImage(eyesImg, rx * 0.35, -eyeR * 2, eyeR * 2.2, eyeR * 4);
+  } else if (isScavenger) {
+    _drawEyePair(ctx, rx * 0.46, ry * 0.54, eyeR, '#f6f8fa', '#161b22');
+  } else if (isCarnivore) {
+    _drawEyePair(ctx, rx * 0.58, ry * 0.30, eyeR, '#fff8e6', '#161b22');
+  } else {
+    _drawEyePair(ctx, rx * 0.30, ry * 0.74, eyeR, '#ffffff', '#161b22');
+  }
+
+  if (detailImg) {
+    ctx.drawImage(detailImg, -rx * 0.6, -ry * 0.6, rx * 1.2, ry * 1.2);
   }
 
   ctx.restore();
 }
 
 /**
- * Desenha uma Planta botânica no Canvas.
- * Suporta imagens customizadas para (roots, stem, leaves, thorns, fruit).
+ * Desenha uma Planta no Canvas (Preview de Criação & Miniaturas de Seleção).
+ * Alinhado com a morfologia vetorial paramétrica do motor (systems/Renderer.js).
  */
 function drawPlant(ctx, genes = {}, cx = 0, cy = 0, scale = 1, customImages = {}, onImgLoaded = null) {
   if (!ctx) return;
   genes = genes || {};
   customImages = customImages || {};
 
-  const {
-    height = 0.5,
-    rootEfficiency = 0.5,
-    growthSpeed = 0.5,
-    defense = 0.3,
-    fruitAttraction = 0.4,
-    parasiteResistance = 0.5,
-    thermal = 0.0,
-    colorHue = 110
-  } = genes;
+  const height = genes.height ?? 0.5;
+  const defense = genes.defense ?? 0.3;
+  const fruitAttr = genes.fruitAttraction ?? 0.4;
+  const baseHue = genes.colorHue ?? 110;
 
-  const stemHeight = (30 + height * 70) * scale;
-  const stemWidth  = (6 + height * 8) * scale;
-  const leafColor  = `hsl(${colorHue}, 70%, ${35 + growthSpeed * 20}%)`;
-  const stemColor  = `hsl(${colorHue - 25}, 45%, 25%)`;
-  const fruitColor = `hsl(${(colorHue + 140) % 360}, 85%, 55%)`;
+  const leafColor = `hsl(${baseHue}, 68%, 40%)`;
+  const highlightLeaf = `hsl(${baseHue + 8}, 74%, 49%)`;
+  const stemColor = `hsl(${Math.max(20, baseHue - 26)}, 40%, 26%)`;
+
+  const s = 3.2 * scale;
+  const sizeMod = 0.96;
+  const stemH = (5.5 + height * 13.0) * sizeMod * s;
+  const stemW = (1.2 + height * 2.1) * s;
+  const canopyR = (4.0 + height * 6.0) * sizeMod * s;
+  const topY = cy - stemH;
+
+  const rootsImg = ImageCache.get(customImages.roots, onImgLoaded);
+  const stemImg = ImageCache.get(customImages.stem, onImgLoaded);
+  const leavesImg = ImageCache.get(customImages.leaves, onImgLoaded);
+  const thornsImg = ImageCache.get(customImages.thorns, onImgLoaded);
+  const fruitImg = ImageCache.get(customImages.fruit, onImgLoaded);
 
   ctx.save();
-  ctx.translate(cx, cy);
 
-  // ── 1. RAÍZES (para baixo a partir de 0, 0)
-  const rootsImg = ImageCache.get(customImages.roots, onImgLoaded);
-  const rootDepth = (12 + rootEfficiency * 40) * scale;
-  const rootSpread = (16 + rootEfficiency * 35) * scale;
+  // Sombra na base
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 1, canopyR * 0.85, canopyR * 0.32, 0, 0, Math.PI * 2);
+  ctx.fill();
 
   if (rootsImg) {
-    ctx.drawImage(rootsImg, -rootSpread, 0, rootSpread * 2, rootDepth);
-  } else {
-    ctx.strokeStyle = '#5a3d1c';
-    ctx.lineWidth = (2 + rootEfficiency * 2) * scale;
-    ctx.lineCap = 'round';
-    for (let i = -2; i <= 2; i++) {
-      ctx.beginPath();
-      ctx.moveTo(i * 4 * scale, 0);
-      ctx.quadraticCurveTo(
-        i * (rootSpread * 0.6), rootDepth * 0.5,
-        i * rootSpread, rootDepth
-      );
-      ctx.stroke();
-    }
+    ctx.drawImage(rootsImg, cx - canopyR * 0.7, cy - 2, canopyR * 1.4, canopyR * 0.7);
   }
 
-  // Linha do solo de referência
-  ctx.strokeStyle = '#2d333b';
-  ctx.lineWidth = 2 * scale;
-  ctx.beginPath();
-  ctx.moveTo(-70 * scale, 0);
-  ctx.lineTo(70 * scale, 0);
-  ctx.stroke();
-
-  // ── 2. CAULE / TRONCO (para cima)
-  const stemImg = ImageCache.get(customImages.stem, onImgLoaded);
+  // Caule
   if (stemImg) {
-    ctx.drawImage(stemImg, -stemWidth * 1.5, -stemHeight, stemWidth * 3, stemHeight);
+    ctx.drawImage(stemImg, cx - stemW * 1.5, topY, stemW * 3, stemH);
   } else {
     ctx.fillStyle = stemColor;
     ctx.beginPath();
-    ctx.moveTo(-stemWidth, 0);
-    ctx.lineTo(-stemWidth * 0.6, -stemHeight);
-    ctx.lineTo( stemWidth * 0.6, -stemHeight);
-    ctx.lineTo( stemWidth, 0);
+    ctx.moveTo(cx - stemW, cy);
+    ctx.lineTo(cx - stemW * 0.55, topY);
+    ctx.lineTo(cx + stemW * 0.55, topY);
+    ctx.lineTo(cx + stemW, cy);
     ctx.closePath();
     ctx.fill();
   }
 
-  // ── 3. ESPINHOS / DEFESA
-  const thornsImg = ImageCache.get(customImages.thorns, onImgLoaded);
-  if (thornsImg && defense > 0.15) {
-    const tSize = (10 + defense * 20) * scale;
-    ctx.drawImage(thornsImg, -tSize * 1.5, -stemHeight * 0.7, tSize * 3, tSize);
-  } else if (defense > 0.25) {
-    ctx.strokeStyle = '#9e2a2b';
-    ctx.lineWidth = 2 * scale;
-    const thornCount = Math.round(3 + defense * 7);
-    for (let i = 1; i <= thornCount; i++) {
-      const y = -stemHeight * (i / (thornCount + 1));
-      const side = (i % 2 === 0 ? 1 : -1);
-      const len = (4 + defense * 10) * scale;
-      ctx.beginPath();
-      ctx.moveTo(side * stemWidth * 0.7, y);
-      ctx.lineTo(side * (stemWidth * 0.7 + len), y - 4 * scale);
-      ctx.stroke();
+  // Espinhos defensivos quando defense > 0.35
+  if (thornsImg && defense > 0.2) {
+    ctx.drawImage(thornsImg, cx - stemW * 2.5, topY + stemH * 0.2, stemW * 5, stemH * 0.6);
+  } else if (defense > 0.35) {
+    const thornCount = Math.min(5, Math.round(1 + defense * 4));
+    const thornLen = (2.0 + defense * 3.5) * s;
+    ctx.strokeStyle = '#c94c4c';
+    ctx.lineWidth = Math.max(1.2, 1.2 * scale);
+    ctx.beginPath();
+    for (let t = 1; t <= thornCount; t++) {
+      const ty = cy - stemH * (t / (thornCount + 1));
+      const side = (t & 1) ? 1 : -1;
+      ctx.moveTo(cx + side * stemW * 0.6, ty);
+      ctx.lineTo(cx + side * (stemW * 0.6 + thornLen), ty - 1.5 * s);
     }
+    ctx.stroke();
   }
 
-  // ── 4. FOLHAS / COPA
-  const leavesImg = ImageCache.get(customImages.leaves, onImgLoaded);
-  const foliageR  = (18 + height * 28 + growthSpeed * 15) * scale;
-  const topY      = -stemHeight;
-
-  ctx.save();
-  ctx.translate(0, topY);
-
+  // Copa foliar (lóbulos orgânicos)
   if (leavesImg) {
-    const lW = foliageR * 2.4;
-    const lH = foliageR * 2;
-    ctx.drawImage(leavesImg, -lW / 2, -lH * 0.7, lW, lH);
+    ctx.drawImage(leavesImg, cx - canopyR * 1.2, topY - canopyR * 1.1, canopyR * 2.4, canopyR * 2.2);
   } else {
     ctx.fillStyle = leafColor;
-    const numLeaves = 5;
-    for (let i = 0; i < numLeaves; i++) {
-      const angle = (i / numLeaves) * Math.PI * 2;
-      const lx = Math.cos(angle) * foliageR * 0.55;
-      const ly = Math.sin(angle) * foliageR * 0.55;
-      ctx.beginPath();
-      ctx.ellipse(lx, ly, foliageR * 0.65, foliageR * 0.45, angle, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // Folha central destacada
     ctx.beginPath();
-    ctx.arc(0, 0, foliageR * 0.45, 0, Math.PI * 2);
-    ctx.fillStyle = `hsl(${colorHue + 10}, 75%, 45%)`;
+    ctx.arc(cx - canopyR * 0.48, topY, canopyR * 0.68, 0, Math.PI * 2);
+    ctx.arc(cx + canopyR * 0.48, topY, canopyR * 0.68, 0, Math.PI * 2);
+    ctx.arc(cx, topY - canopyR * 0.25, canopyR * 0.78, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = highlightLeaf;
+    ctx.beginPath();
+    ctx.arc(cx - canopyR * 0.12, topY - canopyR * 0.28, canopyR * 0.42, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // ── 5. FRUTOS / FLORES
-  if (fruitAttraction > 0.15) {
-    const fruitImg = ImageCache.get(customImages.fruit, onImgLoaded);
-    const fruitR = (4 + fruitAttraction * 14) * scale;
-    const fruitCount = Math.round(2 + fruitAttraction * 4);
-
+  // Frutos
+  if (fruitAttr > 0.15) {
     if (fruitImg) {
-      for (let f = 0; f < fruitCount; f++) {
-        const a = (f / fruitCount) * Math.PI * 2 + 0.3;
-        const fx = Math.cos(a) * (foliageR * 0.75);
-        const fy = Math.sin(a) * (foliageR * 0.65);
-        const fSize = fruitR * 2;
-        ctx.drawImage(fruitImg, fx - fSize/2, fy - fSize/2, fSize, fSize);
-      }
+      const fSize = (3 + fruitAttr * 3) * s;
+      ctx.drawImage(fruitImg, cx - fSize * 0.8, topY - fSize * 0.5, fSize, fSize);
     } else {
-      ctx.fillStyle = fruitColor;
-      ctx.strokeStyle = '#ffffff44';
-      ctx.lineWidth = 1.5 * scale;
+      const fruitHue = (baseHue + 150) % 360;
+      const fruitR = (1.45 + fruitAttr * 1.25) * s;
+      const fruitCount = Math.min(4, Math.max(2, Math.round(1.5 + fruitAttr * 2.5)));
+
+      ctx.fillStyle = `hsl(${fruitHue}, 88%, 58%)`;
+      ctx.beginPath();
       for (let f = 0; f < fruitCount; f++) {
-        const a = (f / fruitCount) * Math.PI * 2 + 0.3;
-        const fx = Math.cos(a) * (foliageR * 0.75);
-        const fy = Math.sin(a) * (foliageR * 0.65);
-        ctx.beginPath();
+        const angle = (f / fruitCount) * Math.PI * 2 + 0.4;
+        const fx = cx + Math.cos(angle) * canopyR * 0.58;
+        const fy = (topY - canopyR * 0.08) + Math.sin(angle) * canopyR * 0.48;
+        ctx.moveTo(fx + fruitR, fy);
         ctx.arc(fx, fy, fruitR, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
       }
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.beginPath();
+      for (let f = 0; f < fruitCount; f++) {
+        const angle = (f / fruitCount) * Math.PI * 2 + 0.4;
+        const fx = cx + Math.cos(angle) * canopyR * 0.58 - fruitR * 0.25;
+        const fy = (topY - canopyR * 0.08) + Math.sin(angle) * canopyR * 0.48 - fruitR * 0.25;
+        ctx.moveTo(fx + 0.65 * s, fy);
+        ctx.arc(fx, fy, 0.65 * s, 0, Math.PI * 2);
+      }
+      ctx.fill();
     }
   }
 
-  ctx.restore();
   ctx.restore();
 }
 

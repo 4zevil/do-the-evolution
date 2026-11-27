@@ -12,6 +12,9 @@ export const DEFAULT_ANIMAL_GENES = {
   gestation: 0.4,
   offspringCount: 0.4,
   aggression: 0.3,
+  sociability: 0.4,
+  parentalCare: 0.35,
+  breedingSeason: 0.0,
   health: 0.5,
   aquatic: 0.15, // 0 = Terrestre puro, 1 = Aquático puro
   thermal: 0.0,
@@ -35,6 +38,7 @@ export class AnimalCreatorController {
     } catch {
       AnimalCreatorController.savedAnimals = [];
     }
+    AnimalCreatorController.refreshSavedThumbnails();
     AnimalCreatorController.renderSavedList();
 
     document.querySelectorAll('#animal-attrs [data-gene]').forEach(el => {
@@ -85,6 +89,19 @@ export class AnimalCreatorController {
     } else if (g === 'colorHue') {
       label.textContent = `${Math.round(val)}°`;
       label.style.color = `hsl(${val}, 75%, 65%)`;
+    } else if (g === 'sociability') {
+      const icon = val >= 0.65 ? '🐑 Rebanho' : val >= 0.35 ? '🦌 Bando' : '🐺 Solitário';
+      label.textContent = `${icon} (${Math.round(val * 100)}%)`;
+    } else if (g === 'parentalCare') {
+      const icon = val >= 0.65 ? '🛡️ Dedicado' : val >= 0.35 ? '🐣 Moderado' : '🥚 Independente';
+      label.textContent = `${icon} (${Math.round(val * 100)}%)`;
+    } else if (g === 'breedingSeason') {
+      let sLabel = '🗓️ Todas';
+      if (val > 0.80) sLabel = '❄️ Inverno';
+      else if (val > 0.60) sLabel = '🍂 Outono';
+      else if (val > 0.40) sLabel = '☀️ Verão';
+      else if (val > 0.20) sLabel = '🌸 Primavera';
+      label.textContent = `${sLabel} (${Math.round(val * 100)}%)`;
     } else {
       label.textContent = Math.round(val * 100) + '%';
     }
@@ -210,19 +227,34 @@ export class AnimalCreatorController {
     document.getElementById('animal-tab-components').style.display = tab === 'components' ? 'block' : 'none';
   }
 
-  static saveSpecies() {
-    const nameEl = document.getElementById('animal-name');
-    const name = nameEl.value.trim() || `Animal ${AnimalCreatorController.savedAnimals.length + 1}`;
-
+  static generateThumbnail(genes, customImages, onAsyncReady = null) {
     const mini = document.createElement('canvas');
     mini.width = 80; mini.height = 80;
     const mCtx = mini.getContext('2d');
     mCtx.fillStyle = '#09130c';
     mCtx.fillRect(0, 0, 80, 80);
     if (typeof window.drawCreature === 'function') {
-      window.drawCreature(mCtx, AnimalCreatorController.currentGenes, 40, 40, 0.75, AnimalCreatorController.currentImages);
+      window.drawCreature(mCtx, genes, 40, 40, 0.75, customImages || {}, () => {
+        const updated = AnimalCreatorController.generateThumbnail(genes, customImages, null);
+        if (onAsyncReady) onAsyncReady(updated);
+      });
     }
-    const thumbnail = mini.toDataURL('image/png');
+    return mini.toDataURL('image/png');
+  }
+
+  static refreshSavedThumbnails() {
+    AnimalCreatorController.savedAnimals.forEach((sp, idx) => {
+      sp.thumbnail = AnimalCreatorController.generateThumbnail(sp.genes, sp.customImages, (updated) => {
+        sp.thumbnail = updated;
+        const img = document.querySelector(`#saved-animals-list .saved-item:nth-child(${idx + 1}) img`);
+        if (img) img.src = updated;
+      });
+    });
+  }
+
+  static saveSpecies() {
+    const nameEl = document.getElementById('animal-name');
+    const name = nameEl.value.trim() || `Animal ${AnimalCreatorController.savedAnimals.length + 1}`;
 
     const entry = {
       id: 'a_' + Date.now(),
@@ -230,8 +262,13 @@ export class AnimalCreatorController {
       name,
       genes: JSON.parse(JSON.stringify(AnimalCreatorController.currentGenes)),
       customImages: { ...AnimalCreatorController.currentImages },
-      thumbnail
+      thumbnail: ''
     };
+    entry.thumbnail = AnimalCreatorController.generateThumbnail(entry.genes, entry.customImages, (updated) => {
+      entry.thumbnail = updated;
+      try { localStorage.setItem('evo_animals', JSON.stringify(AnimalCreatorController.savedAnimals)); } catch {}
+      AnimalCreatorController.renderSavedList();
+    });
 
     AnimalCreatorController.savedAnimals.push(entry);
     localStorage.setItem('evo_animals', JSON.stringify(AnimalCreatorController.savedAnimals));

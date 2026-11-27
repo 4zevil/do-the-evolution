@@ -161,11 +161,23 @@
                   <label>Agressividade (Hipopótamo) <span>30%</span></label>
                   <input type="range" min="0" max="1" step="0.01" value="0.3" data-gene="aggression" />
                 </div>
+                <div class="attr-row">
+                  <label>Sociabilidade (Grupo) <span>🦌 Bando (40%)</span></label>
+                  <input type="range" min="0" max="1" step="0.01" value="0.4" data-gene="sociability" />
+                </div>
+                <div class="attr-row">
+                  <label>Cuidado Parental <span>🐣 Moderado (35%)</span></label>
+                  <input type="range" min="0" max="1" step="0.01" value="0.35" data-gene="parentalCare" />
+                </div>
               </div>
 
               <!-- Reprodução -->
               <div class="attr-group">
                 <div class="attr-group-title">🍼 Ciclo Reprodutivo</div>
+                <div class="attr-row">
+                  <label>Estação de Reprodução <span>🗓️ Todas (0%)</span></label>
+                  <input type="range" min="0" max="1" step="0.01" value="0.0" data-gene="breedingSeason" />
+                </div>
                 <div class="attr-row">
                   <label>Tempo de Gestação <span>40%</span></label>
                   <input type="range" min="0.1" max="1" step="0.01" value="0.4" data-gene="gestation" />
@@ -1503,6 +1515,16 @@
           </button>
         </div>
 
+        <div id="analytics-phylo-controls" style="display:flex;align-items:center;gap:8px;margin-left:auto;margin-right:12px;">
+          <select id="analytics-phylo-filter" onchange="analyticsModal.onPhyloFilterChange(this.value)" class="analytics-select" style="font-size:11px;">
+            <option value="all">🌍 Todos (Animais + Plantas)</option>
+            <option value="animal">🦊 Apenas Animais</option>
+            <option value="plant">🌿 Apenas Plantas</option>
+          </select>
+          <button id="btn-phylo-large-names" class="btn btn-secondary btn-sm" onclick="analyticsModal.toggleLargeNames()" title="Aumentar visibilidade dos nomes">🔍 Nomes Grandes</button>
+          <button class="btn btn-secondary btn-sm" onclick="analyticsModal.resetView()" title="Centralizar árvore">↺ Centralizar</button>
+        </div>
+
         <div id="analytics-gene-selector-wrap" style="display:none;align-items:center;gap:8px;margin-left:auto;margin-right:16px;">
           <span style="font-size:11px;color:var(--text-muted);">Espécie:</span>
           <select id="analytics-gene-species-select" onchange="analyticsModal.onGeneSpeciesChange(this.value)" class="analytics-select"></select>
@@ -1511,8 +1533,18 @@
         <button class="btn-back" onclick="analyticsModal.close()">✕ Fechar</button>
       </div>
 
-      <div class="analytics-body">
-        <canvas id="analytics-canvas" width="860" height="460"></canvas>
+      <div id="analytics-species-filter-bar" style="display:none;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 16px;background:rgba(13,17,23,0.92);border-bottom:1px solid var(--border);max-height:84px;overflow-y:auto;"></div>
+
+      <div class="analytics-body" style="flex-direction:column;gap:8px;">
+        <canvas id="analytics-canvas" width="860" height="440" style="cursor:grab;"></canvas>
+        <div id="analytics-timeline-bar" style="display:none;width:100%;align-items:center;gap:10px;padding:4px 8px;background:rgba(22,27,34,0.85);border:1px solid var(--border);border-radius:6px;">
+          <button class="btn btn-secondary btn-sm" onclick="analyticsModal.panToStart()" title="Ir para o início da simulação">⏮ Início</button>
+          <button class="btn btn-secondary btn-sm" onclick="analyticsModal.zoomOut()" title="Aumentar janela de tempo">➖ Zoom</button>
+          <input id="analytics-time-slider" type="range" min="0" max="100" value="100" style="flex:1;accent-color:var(--accent);" oninput="analyticsModal.onTimelineSlider(this.value)" />
+          <button class="btn btn-secondary btn-sm" onclick="analyticsModal.zoomIn()" title="Aproximar janela de tempo">➕ Zoom</button>
+          <button class="btn btn-secondary btn-sm" onclick="analyticsModal.panToEnd()" title="Ir para o momento atual">⏭ Atual</button>
+          <span id="analytics-time-range-label" style="font-size:11px;color:var(--text-muted);font-family:monospace;min-width:130px;text-align:right;">Ticks: 0 — 0</span>
+        </div>
       </div>
     </div>
   </div>
@@ -1521,10 +1553,10 @@
   <div id="toast"></div>
 
   <!-- SCRIPTS DO SISTEMA -->
-  <script src="js/renderer.js"></script>
-  <script src="js/paint.js"></script>
-  <script src="js/console.js"></script>
-  <script src="js/analytics.js"></script>
-  <script type="module" src="js/main.js"></script>
+  <script src="js/renderer.js?v=3"></script>
+  <script src="js/paint.js?v=3"></script>
+  <script src="js/console.js?v=3"></script>
+  <script src="js/analytics.js?v=3"></script>
+  <script type="module" src="js/main.js?v=3"></script>
 </body>
 </html>

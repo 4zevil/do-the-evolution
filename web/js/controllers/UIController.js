@@ -450,6 +450,9 @@ export class UIController {
           <div>🌿 Planta: ${Math.round(plantPct * 100)}%</div>
           <div>🦴 Carcaça: ${Math.round(carcass * 100)}%</div>
           <div>🏃 Vel.: ${Math.round((g.speed ?? 0.5) * 100)}%</div>
+          <div>🦌 Sociab.: ${Math.round((g.sociability ?? 0.4) * 100)}%</div>
+          <div>🐣 Cuidado: ${Math.round((g.parentalCare ?? 0.35) * 100)}%</div>
+          <div style="grid-column:1 / -1;">🗓️ Reprodução: <strong style="color:var(--text-main);">${(() => { const v = g.breedingSeason ?? 0; return v <= 0.20 ? 'Todas as Estações' : v <= 0.40 ? '🌸 Primavera' : v <= 0.60 ? '☀️ Verão' : v <= 0.80 ? '🍂 Outono' : '❄️ Inverno'; })()}</strong></div>
         </div>
       `;
     } else {

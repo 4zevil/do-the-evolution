@@ -32,6 +32,7 @@ export class PlantCreatorController {
     } catch {
       PlantCreatorController.savedPlants = [];
     }
+    PlantCreatorController.refreshSavedThumbnails();
     PlantCreatorController.renderSavedList();
 
     document.querySelectorAll('#plant-attrs [data-gene]').forEach(el => {
@@ -145,19 +146,34 @@ export class PlantCreatorController {
     document.getElementById('plant-tab-components').style.display = tab === 'components' ? 'block' : 'none';
   }
 
-  static saveSpecies() {
-    const nameEl = document.getElementById('plant-name');
-    const name = nameEl.value.trim() || `Planta ${PlantCreatorController.savedPlants.length + 1}`;
-
+  static generateThumbnail(genes, customImages, onAsyncReady = null) {
     const mini = document.createElement('canvas');
     mini.width = 80; mini.height = 80;
     const mCtx = mini.getContext('2d');
     mCtx.fillStyle = '#09130c';
     mCtx.fillRect(0, 0, 80, 80);
     if (typeof window.drawPlant === 'function') {
-      window.drawPlant(mCtx, PlantCreatorController.currentGenes, 40, 56, 0.65, PlantCreatorController.currentImages);
+      window.drawPlant(mCtx, genes, 40, 56, 0.65, customImages || {}, () => {
+        const updated = PlantCreatorController.generateThumbnail(genes, customImages, null);
+        if (onAsyncReady) onAsyncReady(updated);
+      });
     }
-    const thumbnail = mini.toDataURL('image/png');
+    return mini.toDataURL('image/png');
+  }
+
+  static refreshSavedThumbnails() {
+    PlantCreatorController.savedPlants.forEach((sp, idx) => {
+      sp.thumbnail = PlantCreatorController.generateThumbnail(sp.genes, sp.customImages, (updated) => {
+        sp.thumbnail = updated;
+        const img = document.querySelector(`#saved-plants-list .saved-item:nth-child(${idx + 1}) img`);
+        if (img) img.src = updated;
+      });
+    });
+  }
+
+  static saveSpecies() {
+    const nameEl = document.getElementById('plant-name');
+    const name = nameEl.value.trim() || `Planta ${PlantCreatorController.savedPlants.length + 1}`;
 
     const entry = {
       id: 'p_' + Date.now(),
@@ -165,8 +181,13 @@ export class PlantCreatorController {
       name,
       genes: { ...PlantCreatorController.currentGenes },
       customImages: { ...PlantCreatorController.currentImages },
-      thumbnail
+      thumbnail: ''
     };
+    entry.thumbnail = PlantCreatorController.generateThumbnail(entry.genes, entry.customImages, (updated) => {
+      entry.thumbnail = updated;
+      try { localStorage.setItem('evo_plants', JSON.stringify(PlantCreatorController.savedPlants)); } catch {}
+      PlantCreatorController.renderSavedList();
+    });
 
     PlantCreatorController.savedPlants.push(entry);
     localStorage.setItem('evo_plants', JSON.stringify(PlantCreatorController.savedPlants));

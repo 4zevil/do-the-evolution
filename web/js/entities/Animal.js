@@ -51,6 +51,7 @@ export class Animal extends Organism {
     this.carriedSeed = null;
     this.fleeTicks = 0;
     this.carcassEnergy = null;
+    this.parentId = null;
 
     const baseLifespan = meatRatio > 0.45 ? (950 + (genome.size || 0.5) * 300) : (700 + (genome.size || 0.5) * 150);
     this.maxLifespan = Math.round(baseLifespan * (0.82 + Math.random() * 0.36));
@@ -207,7 +208,8 @@ export class Animal extends Organism {
     const health = this.genes.health ?? 0.5;
     if (wantsSprint && !this.isExhausted && this.stamina > 0) {
       this.isSprinting = true;
-      const sizeTax = 0.7 + this.getEffectiveSize() * 0.7;
+      const isCarnivore = (this.genes?.diet?.meat || 0) > 0.45;
+      const sizeTax = (0.7 + this.getEffectiveSize() * 0.7) * (isCarnivore ? 0.78 : 1.0);
       const drain = (2.4 * sizeTax) / (0.8 + health * 0.4);
       this.stamina = Math.max(0.0, this.stamina - drain);
       if (this.stamina <= 0.0) {
@@ -238,7 +240,7 @@ export class Animal extends Organism {
 
     const meatRatio = g.diet?.meat || 0.0;
     this.maxEnergy = 100.0 + meatRatio * 80.0;
-    const fastingEfficiency = 1.0 - meatRatio * 0.45;
+    const fastingEfficiency = 1.0 - meatRatio * 0.15;
 
     const localTemp = engine?.climate?.getCellTemperature
       ? engine.climate.getCellTemperature(cell, curSeason)
@@ -282,12 +284,8 @@ export class Animal extends Organism {
       totalCost += 0.03;
     }
 
-    if (meatRatio > 0.45 && this.energy < 28.0 && this.state !== 'hunting') {
-      totalCost *= 0.65;
-    }
-
-    if (meatRatio > 0.45 && this.state !== 'hunting' && this.state !== 'fleeing') {
-      totalCost *= 0.72;
+    if (meatRatio > 0.45 && this.energy < 24.0 && this.state !== 'hunting') {
+      totalCost *= 0.78;
     }
 
     return totalCost;
@@ -355,9 +353,10 @@ export class Animal extends Organism {
           );
           baby.vx = (Math.random() - 0.5) * babySpeed;
           baby.vy = (Math.random() - 0.5) * babySpeed;
-          baby.energy = (babyGenes.diet?.meat || 0) > 0.45 ? 58.0 : 38.0;
+          baby.energy = (babyGenes.diet?.meat || 0) > 0.45 ? 64.0 : 42.0;
           baby.stateLabel = 'Recém-nascido (Frágil)';
           baby.mateCooldown = 60;
+          baby.parentId = this.id;
           newOffspring.push(baby);
         }
         this.pregnantGenes = null;
@@ -464,8 +463,18 @@ export class Animal extends Organism {
     this.clampToBounds(margin, maxX, maxY);
   }
 
+  static getBreedingSeasonInfo(val = 0.0) {
+    const v = val ?? 0.0;
+    if (v <= 0.20) return { targetSeason: -1, label: '🗓️ Todas (Oportunista)' };
+    if (v <= 0.40) return { targetSeason: 0, label: '🌸 Primavera' };
+    if (v <= 0.60) return { targetSeason: 1, label: '☀️ Verão' };
+    if (v <= 0.80) return { targetSeason: 2, label: '🍂 Outono' };
+    return { targetSeason: 3, label: '❄️ Inverno' };
+  }
+
   /**
    * Busca parceiro reprodutivo e gerencia acasalamento/especiação.
+   * Regulação natural por reservas energéticas, estação reprodutiva e densidade local.
    * Juvenis não podem entrar em seekMate().
    */
   seekMate(engine, viewDist, isCarnivore, currentCell = null) {
@@ -475,51 +484,45 @@ export class Animal extends Organism {
     }
 
     const g = this.genes;
-    let totalCarnivores = 0;
-    let totalHerbivores = 0;
-    for (let i = 0; i < engine.animals.length; i++) {
-      if ((engine.animals[i].genes?.diet?.meat || 0) > 0.45) totalCarnivores++;
-      else totalHerbivores++;
+
+    // Fator sazonal natural baseado no gene breedingSeason
+    const curSeasonIdx = engine?.seasonIndex ?? 0;
+    const { targetSeason } = Animal.getBreedingSeasonInfo(g.breedingSeason ?? 0.0);
+    let seasonMultiplier = 1.0;
+    if (targetSeason !== -1) {
+      if (curSeasonIdx === targetSeason) {
+        seasonMultiplier = 1.35;
+      } else {
+        const diff = Math.abs(curSeasonIdx - targetSeason);
+        seasonMultiplier = (diff === 1 || diff === 3) ? 0.55 : 0.22;
+      }
     }
 
-    const preyPerPredator = totalCarnivores > 0 ? (totalHerbivores / totalCarnivores) : 20.0;
-    let reproductionFactor;
-    if (isCarnivore) {
-      if (totalCarnivores <= 3) {
-        reproductionFactor = totalHerbivores >= 5 ? 0.85 : 0.25;
-      } else if (totalCarnivores >= 15 || totalCarnivores > totalHerbivores * 0.18 || preyPerPredator < 3.0) {
-        reproductionFactor = 0.0;
-      } else if (preyPerPredator < 5.0 || totalCarnivores >= 10) {
-        reproductionFactor = 0.18;
-      } else if (preyPerPredator >= 8.0) {
-        reproductionFactor = 0.60;
-      } else {
-        reproductionFactor = 0.35;
+    // Densidade local suave (competição espacial natural sem bloqueio global repentino)
+    let localConspecifics = 0;
+    const crowdingRadius = Math.max(60, viewDist * 0.85);
+    for (let i = 0; i < engine.animals.length; i++) {
+      const other = engine.animals[i];
+      if (other !== this && other.alive && other.speciesName === this.speciesName) {
+        const dist = Math.hypot(other.x - this.x, other.y - this.y);
+        if (dist < crowdingRadius) localConspecifics++;
       }
-    } else {
-      reproductionFactor = totalHerbivores < 35
-        ? 1.60
-        : totalHerbivores < 70
-          ? 1.15
-          : totalHerbivores < 120
-            ? 0.65
-            : totalHerbivores < 160
-              ? 0.20
-              : 0.01;
     }
+    const localDensityFactor = 1.0 / (1.0 + Math.max(0, localConspecifics - 4) * 0.14);
+
+    // Excedente energético natural: quanto mais bem alimentado, maior o ímpeto reprodutivo
+    const energyRatio = this.energy / Math.max(1, this.maxEnergy);
+    const energyDrive = Math.max(0.05, (energyRatio - 0.45) * 1.8);
 
     // Senescência ('elder') reduz gradualmente a fertilidade
-    reproductionFactor *= (this.fertilityFactor ?? 1.0);
+    let reproductionFactor = energyDrive * seasonMultiplier * localDensityFactor * (this.fertilityFactor ?? 1.0);
 
-    if (reproductionFactor <= 0.0) {
-      this.isSeekingMate = false;
-      return null;
-    } else if (this.isSeekingMate && (this.energy < 55.0 || this.mateCooldown > 0)) {
+    if (this.isSeekingMate && (this.energy < this.maxEnergy * 0.45 || this.mateCooldown > 0)) {
       this.isSeekingMate = false;
     }
 
-    const canStartReproduction = this.isSeekingMate || Math.random() < reproductionFactor;
-    const reproEnergyThreshold = isCarnivore ? 78.0 : 62.0;
+    const canStartReproduction = this.isSeekingMate || Math.random() < Math.min(0.95, reproductionFactor);
+    const reproEnergyThreshold = isCarnivore ? (this.maxEnergy * 0.64) : (this.maxEnergy * 0.65);
 
     if (
       !canStartReproduction ||
@@ -551,10 +554,8 @@ export class Animal extends Organism {
       }
 
       const otherIsCarnivore = (other.genes.diet?.meat || 0) > 0.45;
-      const otherReproThreshold = otherIsCarnivore
-        ? (totalCarnivores < 20 ? 70.0 : 85.0)
-        : 65.0;
-      if (other.energy <= otherReproThreshold * 0.85) return;
+      const otherReproThreshold = otherIsCarnivore ? (other.maxEnergy * 0.50) : (other.maxEnergy * 0.50);
+      if (other.energy <= otherReproThreshold) return;
 
       const genDist = Genome.getGeneticDistance(this.genes, other.genes);
       let isCompatible = false;
@@ -578,14 +579,14 @@ export class Animal extends Organism {
 
     if (minMDist < 16) {
       this.vx *= 0.1; this.vy *= 0.1;
-      const mateCost = isCarnivore ? 24.0 : 16.0;
+      const mateCost = isCarnivore ? 26.0 : 20.0;
       this.energy -= mateCost;
       bestMate.energy -= mateCost;
 
       this.isSeekingMate = false;
       bestMate.isSeekingMate = false;
 
-      const mateCooldownVal = isCarnivore ? 160 : (totalHerbivores < 60 ? 60 : 85);
+      const mateCooldownVal = isCarnivore ? 140 : 85;
       this.mateCooldown = mateCooldownVal;
       bestMate.mateCooldown = mateCooldownVal;
 
@@ -599,7 +600,7 @@ export class Animal extends Organism {
       const baseSpecies = this.speciesName;
       const speciesData = engine.speciesRegistry[baseSpecies] || {};
       const founderGenes = speciesData.founderGenes || g;
-      const rootName = speciesData.rootName || baseSpecies.replace(/\s*(Gigante|Pigmeu|Tropical|Polar|Veloz|Robusto|Predador|Herbívoro|Aquático|Terrestre|Superior|Reduzido)/g, '').trim();
+      const rootName = speciesData.rootName || baseSpecies.replace(/\s*(Gigante|Pigmeu|Tropical|Polar|Veloz|Robusto|Predador|Herbívoro|Aquático|Terrestre|Gregário|Solitário|Protetor|Independente|Superior|Reduzido)/g, '').trim();
 
       const childGenes = {};
       const allGeneKeys = new Set([
@@ -672,12 +673,13 @@ export class Animal extends Organism {
 
       const gestA = g.gestation ?? 0.45;
       const gestB = bestMate.genes?.gestation ?? 0.45;
+      const avgOffspring = ((g.offspringCount ?? 0.4) + (bestMate.genes?.offspringCount ?? 0.4)) / 2;
 
       let clutchSize;
       if (isCarnivore) {
-        clutchSize = (preyPerPredator >= 12 && totalCarnivores < 6) ? 2 : 1;
+        clutchSize = (avgOffspring > 0.55 && Math.random() < 0.65) ? 2 : 1;
       } else {
-        clutchSize = (totalHerbivores < 60 && Math.random() < 0.6) ? 2 : 1;
+        clutchSize = avgOffspring > 0.72 ? (Math.random() < 0.5 ? 3 : 2) : (avgOffspring > 0.45 && Math.random() < 0.65 ? 2 : 1);
       }
       if (this.lifeStage === 'elder' && pairFertility < 0.6) {
         clutchSize = 1;
@@ -686,7 +688,7 @@ export class Animal extends Organism {
       }
 
       this.isPregnant = true;
-      const gestFactor = isCarnivore ? 1.25 : (totalHerbivores < 60 ? 0.80 : 1.0);
+      const gestFactor = isCarnivore ? 1.15 : 0.90;
       this.gestationTicks = Math.max(15, Math.round((28 + ((gestA + gestB) / 2) * 35) * gestFactor));
       this.pregnantGenes = childGenes;
       this.pregnantSpeciesName = finalSpeciesName;
@@ -788,7 +790,7 @@ export class Animal extends Organism {
     }
 
     // 2. Busca por Alimento
-    const hungerThreshold = isCarnivore ? (this.maxEnergy * (engine.equilibriumSettings?.predatorSatietyThreshold ?? 0.75)) : 85.0;
+    const hungerThreshold = isCarnivore ? (this.maxEnergy * 0.74) : 85.0;
     if (this.energy < hungerThreshold) {
       // A. Necrofagia
       const carcassHungerThreshold = isCarnivore ? 85.0 : 20.0;
@@ -842,7 +844,7 @@ export class Animal extends Organism {
       }
 
       // B. Predação (com Camuflagem + Sprint/Stamina)
-      const satietyThreshold = this.maxEnergy * (engine.equilibriumSettings?.predatorSatietyThreshold ?? 0.52);
+      const satietyThreshold = this.maxEnergy * 0.72;
       const isCarnivoreAgent = (g.diet?.meat || 0) > 0.45;
       const isHungryCarnivore = isCarnivoreAgent && !targetX && this.energy < satietyThreshold;
 
@@ -925,9 +927,9 @@ export class Animal extends Organism {
                 else engine.aiMetrics.nonCarnivorePreyKills++;
               }
 
-              const meatGain = (35.0 + preySize * 45.0) * 0.65;
+              const meatGain = (42.0 + preySize * 52.0) * 0.72;
               this.gainEnergy(meatGain);
-              bestPrey.carcassEnergy = (35.0 + preySize * 45.0) * 0.35;
+              bestPrey.carcassEnergy = (42.0 + preySize * 52.0) * 0.28;
               this.stateLabel = 'Abateu Presa!';
               this.updateStamina(true, 0);
               return;
@@ -1038,6 +1040,113 @@ export class Animal extends Organism {
           targetY = matePlan.targetY;
           desiredSpeed = matePlan.desiredSpeed;
           wantsSprint = false;
+        }
+      }
+    }
+
+    // 3.5 CUIDADO PARENTAL (Pais protegem e alimentam filhotes; filhotes seguem pais)
+    const parentalCare = g.parentalCare ?? 0.35;
+    if (parentalCare >= 0.40) {
+      if (this.lifeStage !== 'juvenile') {
+        let needyOffspring = null;
+        let minOffDist = viewDist * 1.5;
+        for (let i = 0; i < engine.animals.length; i++) {
+          const other = engine.animals[i];
+          if (other.alive && other.parentId === this.id && other.lifeStage === 'juvenile') {
+            const d = Math.hypot(other.x - this.x, other.y - this.y);
+            if (d < minOffDist) {
+              minOffDist = d;
+              needyOffspring = other;
+            }
+          }
+        }
+        if (needyOffspring) {
+          // Compartilha energia com o filhote se estiver próximo e o pai tiver reserva
+          if (minOffDist < 32 && needyOffspring.energy < needyOffspring.maxEnergy * 0.65 && this.energy > this.maxEnergy * 0.50) {
+            const transfer = Math.min(0.65 * parentalCare, (this.energy - this.maxEnergy * 0.45) * 0.15);
+            if (transfer > 0.05) {
+              needyOffspring.gainEnergy(transfer);
+              this.energy -= transfer * 0.85;
+              this.stateLabel = '🍼 Alimentando Filhote';
+            }
+          }
+          // Se não tem alvo prioritário, fica perto do filhote
+          if (targetX === null && minOffDist > 28) {
+            targetX = needyOffspring.x;
+            targetY = needyOffspring.y;
+            desiredSpeed = this.cruiseSpeed * 1.05;
+            this.stateLabel = '🛡️ Protegendo Filhote';
+          }
+        }
+      } else if (this.parentId && targetX === null) {
+        // Filhote segue o pai/mãe se estiver por perto
+        for (let i = 0; i < engine.animals.length; i++) {
+          const parent = engine.animals[i];
+          if (parent.alive && parent.id === this.parentId && (parent.genes?.parentalCare ?? 0) >= 0.40) {
+            const d = Math.hypot(parent.x - this.x, parent.y - this.y);
+            if (d > 24 && d < viewDist * 1.5) {
+              targetX = parent.x;
+              targetY = parent.y;
+              desiredSpeed = this.cruiseSpeed * 1.05;
+              this.stateLabel = '🐣 Seguindo os Pais';
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    // 4. SOCIABILIDADE (Andar em grupo/bando vs solitário quando não há alvo prioritário)
+    const sociability = g.sociability ?? 0.40;
+    if (targetX === null) {
+      let groupX = 0, groupY = 0, groupVx = 0, groupVy = 0, groupCount = 0;
+      let sepX = 0, sepY = 0;
+      const flockRadius = viewDist * 1.15;
+
+      for (let i = 0; i < engine.animals.length; i++) {
+        const other = engine.animals[i];
+        if (other === this || !other.alive || other.speciesName !== this.speciesName) continue;
+        const dx = other.x - this.x;
+        const dy = other.y - this.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 0 && d < flockRadius) {
+          groupX += other.x;
+          groupY += other.y;
+          groupVx += other.vx;
+          groupVy += other.vy;
+          groupCount++;
+          if (d < 18) {
+            sepX -= dx / d;
+            sepY -= dy / d;
+          }
+        }
+      }
+
+      if (groupCount > 0) {
+        if (sociability >= 0.45) {
+          const cx = groupX / groupCount;
+          const cy = groupY / groupCount;
+          const distToCenter = Math.hypot(cx - this.x, cy - this.y);
+          if (distToCenter > 26) {
+            const cohWeight = (sociability - 0.35) * 0.55;
+            const cohAngle = Math.atan2(cy - this.y, cx - this.x);
+            this.vx += Math.cos(cohAngle) * desiredSpeed * cohWeight * 0.25;
+            this.vy += Math.sin(cohAngle) * desiredSpeed * cohWeight * 0.25;
+            if (this.stateLabel === 'Forrageando') this.stateLabel = '🦌 Em Bando';
+          }
+          // Alinhamento suave com o bando + separação para não empilhar
+          this.vx += ((groupVx / groupCount) * 0.08 + sepX * 0.15) * sociability;
+          this.vy += ((groupVy / groupCount) * 0.08 + sepY * 0.15) * sociability;
+        } else if (sociability < 0.25) {
+          // Solitário: evita proximidade de outros da mesma espécie
+          const cx = groupX / groupCount;
+          const cy = groupY / groupCount;
+          const distToCenter = Math.hypot(cx - this.x, cy - this.y);
+          if (distToCenter < 42) {
+            const awayAngle = Math.atan2(this.y - cy, this.x - cx);
+            this.vx += Math.cos(awayAngle) * desiredSpeed * 0.25;
+            this.vy += Math.sin(awayAngle) * desiredSpeed * 0.25;
+          }
         }
       }
     }

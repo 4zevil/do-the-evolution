@@ -20,6 +20,9 @@ export class Genome {
     this.gestation = genes.gestation ?? 0.4;
     this.offspringCount = genes.offspringCount ?? 0.4;
     this.aggression = genes.aggression ?? 0.3;
+    this.sociability = genes.sociability ?? 0.4;
+    this.parentalCare = genes.parentalCare ?? 0.35;
+    this.breedingSeason = genes.breedingSeason ?? 0.0;
     this.health = genes.health ?? 0.5;
     this.thermal = genes.thermal ?? 0.0;
     this.aquatic = genes.aquatic ?? 0.15;
@@ -53,6 +56,9 @@ export class Genome {
       gestation: 0.4,
       offspringCount: 0.4,
       aggression: 0.3,
+      sociability: 0.4,
+      parentalCare: 0.35,
+      breedingSeason: 0.0,
       health: 0.5,
       aquatic: 0.15
     };
@@ -122,7 +128,9 @@ export class Genome {
       { key: 'speed', name: 'Velocidade', threshold: 0.28 },
       { key: 'perception', name: 'Visão', threshold: 0.30 },
       { key: 'thermal', name: 'Clima', threshold: 0.35 },
-      { key: 'aquatic', name: 'Habitat', threshold: 0.35 }
+      { key: 'aquatic', name: 'Habitat', threshold: 0.35 },
+      { key: 'sociability', name: 'Sociabilidade', threshold: 0.38 },
+      { key: 'parentalCare', name: 'Cuidado Parental', threshold: 0.38 }
     ];
 
     const dietMeatDiff = Math.abs((childGenes.diet?.meat ?? 0) - (founderGenes.diet?.meat ?? 0));
@@ -146,6 +154,8 @@ export class Genome {
         if (t.key === 'thermal') desc = valChild > valFounder ? 'Tropical' : 'Polar';
         if (t.key === 'speed') desc = valChild > valFounder ? 'Veloz' : 'Robusto';
         if (t.key === 'aquatic') desc = valChild > valFounder ? 'Aquático' : 'Terrestre';
+        if (t.key === 'sociability') desc = valChild > valFounder ? 'Gregário' : 'Solitário';
+        if (t.key === 'parentalCare') desc = valChild > valFounder ? 'Protetor' : 'Independente';
         return {
           diverged: true,
           traitName: t.name,

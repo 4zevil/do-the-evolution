@@ -161,6 +161,7 @@ export class SimulationEngine {
 
     this.spawnInitialPlants(totalInitPlants);
     this.spawnInitialAnimals(totalInitAnimals);
+    this.recordHistorySnapshot();
 
     this.terrainCanvas = null;
     this.createTerrainCache();
@@ -250,7 +251,7 @@ export class SimulationEngine {
       snap.animalSpecies[sp] = (snap.animalSpecies[sp] || 0) + 1;
 
       if (!geneSums[sp]) {
-        geneSums[sp] = { size: 0, speed: 0, perception: 0, aggression: 0, count: 0 };
+        geneSums[sp] = { size: 0, speed: 0, perception: 0, aggression: 0, dietMeat: 0, thermal: 0, sociability: 0, parentalCare: 0, breedingSeason: 0, count: 0 };
         geneCounts[sp] = 0;
       }
       const g = a.genes || {};
@@ -258,6 +259,11 @@ export class SimulationEngine {
       geneSums[sp].speed += (g.speed ?? 0.5);
       geneSums[sp].perception += (g.perception ?? 0.5);
       geneSums[sp].aggression += (g.aggression ?? 0.3);
+      geneSums[sp].dietMeat += (g.diet?.meat ?? 0.05);
+      geneSums[sp].thermal += (g.thermal ?? 0.0);
+      geneSums[sp].sociability += (g.sociability ?? 0.4);
+      geneSums[sp].parentalCare += (g.parentalCare ?? 0.35);
+      geneSums[sp].breedingSeason += (g.breedingSeason ?? 0.0);
       geneCounts[sp]++;
     });
 
@@ -267,7 +273,12 @@ export class SimulationEngine {
         size: parseFloat((geneSums[sp].size / n).toFixed(3)),
         speed: parseFloat((geneSums[sp].speed / n).toFixed(3)),
         perception: parseFloat((geneSums[sp].perception / n).toFixed(3)),
-        aggression: parseFloat((geneSums[sp].aggression / n).toFixed(3))
+        aggression: parseFloat((geneSums[sp].aggression / n).toFixed(3)),
+        dietMeat: parseFloat((geneSums[sp].dietMeat / n).toFixed(3)),
+        thermal: parseFloat((geneSums[sp].thermal / n).toFixed(3)),
+        sociability: parseFloat((geneSums[sp].sociability / n).toFixed(3)),
+        parentalCare: parseFloat((geneSums[sp].parentalCare / n).toFixed(3)),
+        breedingSeason: parseFloat((geneSums[sp].breedingSeason / n).toFixed(3))
       };
     });
 
@@ -278,7 +289,7 @@ export class SimulationEngine {
       snap.plantSpecies[sp] = (snap.plantSpecies[sp] || 0) + 1;
 
       if (!plantSums[sp]) {
-        plantSums[sp] = { height: 0, rootEfficiency: 0, growthSpeed: 0, defense: 0, count: 0 };
+        plantSums[sp] = { height: 0, rootEfficiency: 0, growthSpeed: 0, defense: 0, thermal: 0, fruitAttraction: 0, count: 0 };
         plantCounts[sp] = 0;
       }
       const g = p.genes || {};
@@ -286,6 +297,8 @@ export class SimulationEngine {
       plantSums[sp].rootEfficiency += (g.rootEfficiency ?? 0.5);
       plantSums[sp].growthSpeed += (g.growthSpeed ?? 0.5);
       plantSums[sp].defense += (g.defense ?? 0.3);
+      plantSums[sp].thermal += (g.thermal ?? 0.0);
+      plantSums[sp].fruitAttraction += (g.fruitAttraction ?? 0.4);
       plantCounts[sp]++;
     });
 
@@ -295,13 +308,18 @@ export class SimulationEngine {
         height: parseFloat((plantSums[sp].height / n).toFixed(3)),
         rootEfficiency: parseFloat((plantSums[sp].rootEfficiency / n).toFixed(3)),
         growthSpeed: parseFloat((plantSums[sp].growthSpeed / n).toFixed(3)),
-        defense: parseFloat((plantSums[sp].defense / n).toFixed(3))
+        defense: parseFloat((plantSums[sp].defense / n).toFixed(3)),
+        thermal: parseFloat((plantSums[sp].thermal / n).toFixed(3)),
+        fruitAttraction: parseFloat((plantSums[sp].fruitAttraction / n).toFixed(3))
       };
     });
 
     this.history.push(snap);
-    if (this.history.length > 250) {
+    if (this.history.length > 20000) {
       this.history.shift();
+    }
+    if (typeof window !== 'undefined' && window.analyticsModal?.modal?.style?.display === 'flex') {
+      window.analyticsModal.render();
     }
   }
 

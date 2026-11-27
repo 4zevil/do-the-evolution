@@ -1,5 +1,6 @@
 // ====================================================
 //  ANALYTICS.JS — Gráficos Ecológicos & Árvore Filogenética
+//  Com pan/arraste temporal completo, filtro de espécies e árvores de animais + plantas
 // ====================================================
 
 class AnalyticsModal {
@@ -9,6 +10,29 @@ class AnalyticsModal {
     this.ctx = null;
     this.currentTab = 'phylo'; // 'phylo', 'pop', 'genes'
     this.selectedGeneSpecies = null;
+
+    // Filtro de espécies para o gráfico populacional (Set de nomes; null = todas)
+    this.visibleSpecies = null;
+
+    // Filtro e visual da Árvore Filogenética
+    this.phyloFilter = 'all'; // 'all', 'animal', 'plant'
+    this.largeNames = false;
+    this.phyloPanX = 0;
+    this.phyloPanY = 0;
+    this.phyloZoom = 1.0;
+
+    // Janela temporal para gráficos ('pop' e 'genes')
+    this.chartStartIdx = 0;
+    this.chartWindowCount = 0; // 0 = mostra todo o histórico disponível
+    this.followLive = true;
+
+    // Estado de interação do mouse (arrastar & hover)
+    this._isDragging = false;
+    this._dragLastX = 0;
+    this._dragLastY = 0;
+    this._hoverX = null;
+    this._hoverY = null;
+    this._eventsBound = false;
   }
 
   init() {
@@ -16,6 +40,197 @@ class AnalyticsModal {
     this.canvas = document.getElementById('analytics-canvas');
     if (this.canvas) {
       this.ctx = this.canvas.getContext('2d');
+      this._bindCanvasEvents();
+    }
+  }
+
+  _bindCanvasEvents() {
+    if (this._eventsBound || !this.canvas) return;
+    this._eventsBound = true;
+
+    this.canvas.addEventListener('mousedown', (e) => {
+      this._isDragging = true;
+      this._dragLastX = e.clientX;
+      this._dragLastY = e.clientY;
+      this.canvas.style.cursor = 'grabbing';
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (this._isDragging) {
+        this._isDragging = false;
+        if (this.canvas) this.canvas.style.cursor = 'grab';
+      }
+    });
+
+    this.canvas.addEventListener('mousemove', (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const scaleX = this.canvas.width / Math.max(1, rect.width);
+      const scaleY = this.canvas.height / Math.max(1, rect.height);
+      this._hoverX = (e.clientX - rect.left) * scaleX;
+      this._hoverY = (e.clientY - rect.top) * scaleY;
+
+      if (this._isDragging) {
+        const dx = (e.clientX - this._dragLastX) * scaleX;
+        const dy = (e.clientY - this._dragLastY) * scaleY;
+        this._dragLastX = e.clientX;
+        this._dragLastY = e.clientY;
+
+        if (this.currentTab === 'phylo') {
+          this.phyloPanX += dx;
+          this.phyloPanY += dy;
+          this.render();
+        } else {
+          this._panChartByPixels(dx);
+        }
+      } else if (this.currentTab !== 'phylo') {
+        this.render();
+      }
+    });
+
+    this.canvas.addEventListener('mouseleave', () => {
+      this._hoverX = null;
+      this._hoverY = null;
+      if (this.currentTab !== 'phylo') this.render();
+    });
+
+    this.canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (this.currentTab === 'phylo') {
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        this.phyloZoom = Math.max(0.45, Math.min(2.6, this.phyloZoom * factor));
+        this.render();
+      } else {
+        if (e.deltaY < 0) this.zoomIn();
+        else this.zoomOut();
+      }
+    }, { passive: false });
+  }
+
+  _panChartByPixels(dx) {
+    const history = (typeof engine !== 'undefined' && engine?.history) ? engine.history : [];
+    const total = history.length;
+    if (total < 2) return;
+
+    const plotW = this.canvas.width - 60 - 160;
+    const winCount = this._getEffectiveWindowCount(total);
+    if (winCount >= total) return;
+
+    const idxDelta = Math.round((-dx / Math.max(1, plotW)) * winCount);
+    if (idxDelta === 0) return;
+
+    const maxStart = Math.max(0, total - winCount);
+    this.chartStartIdx = Math.max(0, Math.min(maxStart, this.chartStartIdx + idxDelta));
+    this.followLive = this.chartStartIdx >= maxStart;
+    this.render();
+  }
+
+  _getEffectiveWindowCount(total) {
+    if (total <= 1) return total;
+    if (!this.chartWindowCount || this.chartWindowCount >= total) return total;
+    return Math.max(10, Math.min(total, this.chartWindowCount));
+  }
+
+  panToStart() {
+    const history = (typeof engine !== 'undefined' && engine?.history) ? engine.history : [];
+    if (history.length < 2) return;
+    if (!this.chartWindowCount || this.chartWindowCount >= history.length) {
+      this.chartWindowCount = Math.max(20, Math.floor(history.length * 0.5));
+    }
+    this.chartStartIdx = 0;
+    this.followLive = false;
+    this.render();
+  }
+
+  panToEnd() {
+    const history = (typeof engine !== 'undefined' && engine?.history) ? engine.history : [];
+    const total = history.length;
+    const winCount = this._getEffectiveWindowCount(total);
+    this.chartStartIdx = Math.max(0, total - winCount);
+    this.followLive = true;
+    this.render();
+  }
+
+  zoomIn() {
+    const history = (typeof engine !== 'undefined' && engine?.history) ? engine.history : [];
+    const total = history.length;
+    if (total <= 12) return;
+    const curWin = this._getEffectiveWindowCount(total);
+    const nextWin = Math.max(12, Math.round(curWin * 0.7));
+    const center = this.chartStartIdx + curWin / 2;
+    this.chartWindowCount = nextWin;
+    const maxStart = Math.max(0, total - nextWin);
+    this.chartStartIdx = this.followLive
+      ? maxStart
+      : Math.max(0, Math.min(maxStart, Math.round(center - nextWin / 2)));
+    this.render();
+  }
+
+  zoomOut() {
+    const history = (typeof engine !== 'undefined' && engine?.history) ? engine.history : [];
+    const total = history.length;
+    if (total < 2) return;
+    const curWin = this._getEffectiveWindowCount(total);
+    const nextWin = Math.round(curWin * 1.4);
+    if (nextWin >= total) {
+      this.chartWindowCount = 0;
+      this.chartStartIdx = 0;
+      this.followLive = true;
+    } else {
+      const center = this.chartStartIdx + curWin / 2;
+      this.chartWindowCount = nextWin;
+      const maxStart = Math.max(0, total - nextWin);
+      this.chartStartIdx = this.followLive
+        ? maxStart
+        : Math.max(0, Math.min(maxStart, Math.round(center - nextWin / 2)));
+    }
+    this.render();
+  }
+
+  onTimelineSlider(val) {
+    const history = (typeof engine !== 'undefined' && engine?.history) ? engine.history : [];
+    const total = history.length;
+    if (total < 2) return;
+    const winCount = this._getEffectiveWindowCount(total);
+    if (winCount >= total) {
+      // Se estiver em zoom 100%, dá zoom automático para 40% para permitir arrastar pela linha do tempo
+      this.chartWindowCount = Math.max(15, Math.floor(total * 0.4));
+    }
+    const effWin = this._getEffectiveWindowCount(total);
+    const maxStart = Math.max(0, total - effWin);
+    const pct = Math.max(0, Math.min(100, parseFloat(val) || 0)) / 100;
+    this.chartStartIdx = Math.round(pct * maxStart);
+    this.followLive = this.chartStartIdx >= maxStart;
+    this.render();
+  }
+
+  _updateTimelineUI(history, startIdx, endIdx) {
+    const bar = document.getElementById('analytics-timeline-bar');
+    const slider = document.getElementById('analytics-time-slider');
+    const label = document.getElementById('analytics-time-range-label');
+    if (!bar) return;
+
+    if (this.currentTab === 'phylo') {
+      bar.style.display = 'none';
+      return;
+    }
+    bar.style.display = 'flex';
+
+    const total = history.length;
+    if (total < 2) {
+      if (slider) slider.value = 100;
+      if (label) label.textContent = 'Sem dados ainda';
+      return;
+    }
+
+    const winCount = endIdx - startIdx + 1;
+    const maxStart = Math.max(1, total - winCount);
+    if (slider) {
+      slider.value = winCount >= total ? 100 : Math.round((startIdx / maxStart) * 100);
+    }
+    const t0 = history[startIdx]?.tick ?? 0;
+    const t1 = history[endIdx]?.tick ?? 0;
+    if (label) {
+      label.textContent = `Ticks: ${t0} — ${t1}`;
     }
   }
 
@@ -36,23 +251,139 @@ class AnalyticsModal {
       btn.classList.toggle('active', btn.dataset.tab === tab);
     });
 
+    const phyloControls = document.getElementById('analytics-phylo-controls');
+    if (phyloControls) {
+      phyloControls.style.display = tab === 'phylo' ? 'flex' : 'none';
+    }
+
     const selectorWrap = document.getElementById('analytics-gene-selector-wrap');
     if (selectorWrap) {
       selectorWrap.style.display = tab === 'genes' ? 'flex' : 'none';
       if (tab === 'genes') this.populateGeneSpeciesSelect();
     }
 
+    const filterBar = document.getElementById('analytics-species-filter-bar');
+    if (filterBar) {
+      filterBar.style.display = tab === 'pop' ? 'flex' : 'none';
+      if (tab === 'pop') this.populateSpeciesFilterBar();
+    }
+
     this.render();
   }
 
-populateGeneSpeciesSelect() {
+  onPhyloFilterChange(val) {
+    this.phyloFilter = val || 'all';
+    this.render();
+  }
+
+  toggleLargeNames() {
+    this.largeNames = !this.largeNames;
+    const btn = document.getElementById('btn-phylo-large-names');
+    if (btn) btn.classList.toggle('active', this.largeNames);
+    this.render();
+  }
+
+  resetView() {
+    this.phyloPanX = 0;
+    this.phyloPanY = 0;
+    this.phyloZoom = 1.0;
+    this.render();
+  }
+
+  populateSpeciesFilterBar() {
+    const bar = document.getElementById('analytics-species-filter-bar');
+    if (!bar || typeof engine === 'undefined' || !engine) return;
+
+    const catalog = engine.speciesCatalog || [];
+    if (this.visibleSpecies === null) {
+      this.visibleSpecies = new Set(catalog.map(s => s.name));
+    } else {
+      // Adiciona automaticamente novas espécies surgidas por especiação se já havia seleção ativa
+      catalog.forEach(s => {
+        if (!this._knownFilterSpecies) this._knownFilterSpecies = new Set();
+        if (!this._knownFilterSpecies.has(s.name)) {
+          this.visibleSpecies.add(s.name);
+        }
+      });
+    }
+    this._knownFilterSpecies = new Set(catalog.map(s => s.name));
+
+    bar.innerHTML = '';
+
+    const makeQuickBtn = (text, onClick) => {
+      const b = document.createElement('button');
+      b.className = 'btn btn-secondary btn-sm';
+      b.style.padding = '2px 8px';
+      b.style.fontSize = '10px';
+      b.textContent = text;
+      b.onclick = onClick;
+      return b;
+    };
+
+    bar.appendChild(makeQuickBtn('Todas', () => {
+      this.visibleSpecies = new Set((engine.speciesCatalog || []).map(s => s.name));
+      this.populateSpeciesFilterBar();
+      this.render();
+    }));
+    bar.appendChild(makeQuickBtn('🦊 Animais', () => {
+      this.visibleSpecies = new Set((engine.speciesCatalog || []).filter(s => s.type === 'animal').map(s => s.name));
+      this.populateSpeciesFilterBar();
+      this.render();
+    }));
+    bar.appendChild(makeQuickBtn('🌿 Plantas', () => {
+      this.visibleSpecies = new Set((engine.speciesCatalog || []).filter(s => s.type === 'plant').map(s => s.name));
+      this.populateSpeciesFilterBar();
+      this.render();
+    }));
+    bar.appendChild(makeQuickBtn('Limpar', () => {
+      this.visibleSpecies = new Set();
+      this.populateSpeciesFilterBar();
+      this.render();
+    }));
+
+    const sep = document.createElement('span');
+    sep.style.cssText = 'width:1px;height:16px;background:var(--border);margin:0 4px;';
+    bar.appendChild(sep);
+
+    catalog.forEach(sp => {
+      const active = this.visibleSpecies.has(sp.name);
+      const pill = document.createElement('label');
+      pill.style.cssText = `
+        display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:12px;
+        font-size:11px;cursor:pointer;user-select:none;transition:all .15s;
+        border:1px solid ${active ? sp.color : 'var(--border)'};
+        background:${active ? 'rgba(255,255,255,0.08)' : 'transparent'};
+        color:${active ? '#e6edf3' : 'var(--text-dim)'};
+        opacity:${active ? '1' : '0.6'};
+      `;
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = active;
+      cb.style.display = 'none';
+      cb.onchange = () => {
+        if (cb.checked) this.visibleSpecies.add(sp.name);
+        else this.visibleSpecies.delete(sp.name);
+        this.populateSpeciesFilterBar();
+        this.render();
+      };
+      const dot = document.createElement('span');
+      dot.style.cssText = `width:8px;height:8px;border-radius:50%;background:${sp.color};display:inline-block;`;
+      const txt = document.createElement('span');
+      txt.textContent = `${sp.type === 'plant' ? '🌿' : '🦊'} ${sp.name}`;
+      pill.appendChild(cb);
+      pill.appendChild(dot);
+      pill.appendChild(txt);
+      bar.appendChild(pill);
+    });
+  }
+
+  populateGeneSpeciesSelect() {
     const sel = document.getElementById('analytics-gene-species-select');
-    if (!sel || !engine) return;
+    if (!sel || typeof engine === 'undefined' || !engine) return;
 
     sel.innerHTML = '';
     const allSpecies = engine.speciesCatalog || [];
 
-    // Agrupa e lista tanto animais quanto vegetais
     allSpecies.forEach(sp => {
       const opt = document.createElement('option');
       opt.value = sp.name;
@@ -79,7 +410,7 @@ populateGeneSpeciesSelect() {
     const H = this.canvas.height;
     ctx.clearRect(0, 0, W, H);
 
-    // Fundo quadriculado sutil de laboratório
+    // Fundo quadriculado de laboratório
     ctx.fillStyle = '#0a0e14';
     ctx.fillRect(0, 0, W, H);
     ctx.strokeStyle = '#161f2c';
@@ -88,6 +419,7 @@ populateGeneSpeciesSelect() {
     for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
 
     if (this.currentTab === 'phylo') {
+      this._updateTimelineUI([], 0, 0);
       this.renderPhylogeneticTree();
     } else if (this.currentTab === 'pop') {
       this.renderPopulationChart();
@@ -96,13 +428,13 @@ populateGeneSpeciesSelect() {
     }
   }
 
-  // ── 1. RENDERIZADOR DA ÁRVORE FILOGENÉTICA (CLADOGRAMA) ──
+  // ── 1. RENDERIZADOR DA ÁRVORE FILOGENÉTICA (ANIMAIS + PLANTAS) ──
   renderPhylogeneticTree() {
     const ctx = this.ctx;
     const W = this.canvas.width;
     const H = this.canvas.height;
 
-    const catalog = engine.speciesCatalog || [];
+    const catalog = (typeof engine !== 'undefined' && engine?.speciesCatalog) ? engine.speciesCatalog : [];
     if (catalog.length === 0) {
       ctx.fillStyle = '#8b949e';
       ctx.font = '14px sans-serif';
@@ -110,41 +442,59 @@ populateGeneSpeciesSelect() {
       return;
     }
 
-    // Contagem de indivíduos vivos atuais
+    // Contagem de indivíduos vivos atuais (Animais + Plantas)
     const aliveCounts = {};
-    engine.animals.forEach(a => {
+    (engine.animals || []).forEach(a => {
       const sp = a.speciesName || a.name;
       aliveCounts[sp] = (aliveCounts[sp] || 0) + 1;
     });
+    (engine.plants || []).forEach(p => {
+      const sp = p.name || p.speciesName;
+      aliveCounts[sp] = (aliveCounts[sp] || 0) + 1;
+    });
 
-    // Filtra animais para o cladograma
-    const animals = catalog.filter(s => s.type === 'animal');
+    const filtered = catalog.filter(s => {
+      if (this.phyloFilter === 'animal') return s.type === 'animal';
+      if (this.phyloFilter === 'plant') return s.type === 'plant';
+      return true;
+    });
 
-    // Mapeamento hierárquico
+    if (filtered.length === 0) {
+      ctx.fillStyle = '#8b949e';
+      ctx.font = '14px sans-serif';
+      ctx.fillText('Nenhuma espécie encontrada para este filtro.', W / 2 - 130, H / 2);
+      return;
+    }
+
     const nodeMap = new Map();
-    animals.forEach(sp => {
+    filtered.forEach(sp => {
       nodeMap.set(sp.name, {
         ...sp,
         children: [],
-        alive: (aliveCounts[sp.name] || 0)
+        alive: aliveCounts[sp.name] || 0
       });
     });
 
-    const roots = [];
-    animals.forEach(sp => {
+    const animalRoots = [];
+    const plantRoots = [];
+    filtered.forEach(sp => {
       const node = nodeMap.get(sp.name);
       if (sp.ancestor && nodeMap.has(sp.ancestor)) {
         nodeMap.get(sp.ancestor).children.push(node);
+      } else if (sp.type === 'plant') {
+        plantRoots.push(node);
       } else {
-        roots.push(node);
+        animalRoots.push(node);
       }
     });
 
-    // Layout hierárquico horizontal (Raiz na esquerda -> Ramos na direita)
-    let currentY = 50;
-    const startX = 70;
-    const levelSpacing = 160;
-    const rowSpacing = Math.min(42, Math.max(22, (H - 90) / Math.max(1, animals.length)));
+    // Layout hierárquico horizontal separado por reino (Animais em cima, Plantas embaixo)
+    const startX = 65;
+    const levelSpacing = this.largeNames ? 210 : 175;
+    const rowSpacing = this.largeNames
+      ? 48
+      : Math.min(44, Math.max(30, (H - 110) / Math.max(1, filtered.length)));
+    let currentY = 55;
 
     function assignPositions(node, depth) {
       node.x = startX + depth * levelSpacing;
@@ -159,61 +509,126 @@ populateGeneSpeciesSelect() {
       }
     }
 
-    roots.forEach(r => assignPositions(r, 0));
+    const animalStartY = currentY;
+    animalRoots.forEach(r => assignPositions(r, 0));
+    const animalEndY = currentY;
 
-    // Desenha as linhas ortogonais de ramificação cladística
+    if (animalRoots.length > 0 && plantRoots.length > 0) {
+      currentY += 32; // Espaço divisório entre Reino Animal e Reino Vegetal
+    }
+    const plantStartY = currentY;
+    plantRoots.forEach(r => assignPositions(r, 0));
+
+    ctx.save();
+    ctx.translate(this.phyloPanX, this.phyloPanY);
+    ctx.scale(this.phyloZoom, this.phyloZoom);
+
+    // Cabeçalhos de Reino
+    if (animalRoots.length > 0 && this.phyloFilter === 'all') {
+      ctx.fillStyle = '#58a6ff';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText('🦊 REINO ANIMAL', 18, animalStartY - 26);
+    }
+    if (plantRoots.length > 0 && this.phyloFilter === 'all') {
+      if (animalRoots.length > 0) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(18, animalEndY + 4);
+        ctx.lineTo(W - 20, animalEndY + 4);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.fillStyle = '#3fb950';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText('🌿 REINO VEGETAL', 18, plantStartY - 22);
+    }
+
+    // Desenha os links ortogonais de ramificação cladística
     function drawLinks(node) {
       node.children.forEach(child => {
         ctx.save();
         ctx.strokeStyle = child.alive > 0 ? child.color : '#484f58';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.moveTo(node.x, node.y);
-        ctx.lineTo(node.x + 35, node.y);
-        ctx.lineTo(node.x + 35, child.y);
+        ctx.lineTo(node.x + 34, node.y);
+        ctx.lineTo(node.x + 34, child.y);
         ctx.lineTo(child.x, child.y);
         ctx.stroke();
 
-        // Rótulo da mutação na ramificação
         if (child.divergentTrait) {
-          ctx.fillStyle = '#e6edf3';
-          ctx.font = '9px monospace';
-          ctx.fillText(`+${child.divergentTrait}`, node.x + 40, child.y - 5);
+          ctx.fillStyle = '#d2a8ff';
+          ctx.font = 'bold 10px monospace';
+          ctx.fillText(`+${child.divergentTrait}`, node.x + 40, child.y - 6);
         }
         ctx.restore();
         drawLinks(child);
       });
     }
 
-    roots.forEach(r => drawLinks(r));
+    animalRoots.forEach(r => drawLinks(r));
+    plantRoots.forEach(r => drawLinks(r));
 
-    // Desenha os nós (espécies)
+    const nameFontSize = this.largeNames ? 15 : 13;
+    const metaFontSize = this.largeNames ? 11 : 10;
+
+    // Desenha os nós e placas de identificação de alta legibilidade
     nodeMap.forEach(node => {
       ctx.save();
       const isExtinct = node.alive === 0;
+      const icon = node.type === 'plant' ? '🌿 ' : '🦊 ';
+      const displayName = icon + node.name;
+      const statusText = isExtinct ? '✖ Extinta' : `● ${node.alive} vivos`;
+      const metaText = `[G${node.generation || 1}] ${statusText}`;
 
       // Círculo do Nó
       ctx.fillStyle = isExtinct ? '#21262d' : node.color;
       ctx.strokeStyle = isExtinct ? '#484f58' : '#ffffff';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.arc(node.x, node.y, 8, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Rótulos de Texto
-      ctx.font = 'bold 12px sans-serif';
-      ctx.fillStyle = isExtinct ? '#8b949e' : '#e6edf3';
-      ctx.fillText(node.name, node.x + 14, node.y + 4);
+      // Mede texto para desenhar fundo (pill) de alto contraste
+      ctx.font = `bold ${nameFontSize}px sans-serif`;
+      const nameW = ctx.measureText(displayName).width;
+      ctx.font = `${metaFontSize}px monospace`;
+      const metaW = ctx.measureText(metaText).width;
+      const boxW = Math.max(nameW, metaW) + 16;
+      const boxH = nameFontSize + metaFontSize + 10;
+      const boxX = node.x + 12;
+      const boxY = node.y - boxH / 2;
+
+      ctx.fillStyle = isExtinct ? 'rgba(22, 27, 34, 0.85)' : 'rgba(13, 17, 23, 0.92)';
+      ctx.strokeStyle = isExtinct ? 'rgba(139, 148, 158, 0.3)' : node.color;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(boxX, boxY, boxW, boxH, 6);
+      else ctx.rect(boxX, boxY, boxW, boxH);
+      ctx.fill();
+      ctx.stroke();
+
+      // Nome da Espécie (nítido)
+      ctx.font = `bold ${nameFontSize}px sans-serif`;
+      ctx.fillStyle = isExtinct ? '#b1bac4' : '#ffffff';
+      ctx.fillText(displayName, boxX + 8, boxY + nameFontSize + 2);
 
       // Metadados (Geração & População)
-      ctx.font = '10px monospace';
+      ctx.font = `${metaFontSize}px monospace`;
       ctx.fillStyle = isExtinct ? '#f78166' : node.color;
-      const statusText = isExtinct ? '✖ Extinta' : `● ${node.alive} vivos`;
-      ctx.fillText(`[G${node.generation || 1}] ${statusText}`, node.x + 14, node.y + 16);
+      ctx.fillText(metaText, boxX + 8, boxY + nameFontSize + metaFontSize + 5);
 
       ctx.restore();
     });
+
+    ctx.restore();
+
+    // Dica de navegação discreta no rodapé
+    ctx.fillStyle = 'rgba(139, 148, 158, 0.75)';
+    ctx.font = '10px sans-serif';
+    ctx.fillText('Arraste para mover a árvore • Roda do mouse para zoom', 14, H - 10);
   }
 
   // ── 2. RENDERIZADOR DO GRÁFICO POPULACIONAL (LOTKA-VOLTERRA) ──
@@ -221,23 +636,49 @@ populateGeneSpeciesSelect() {
     const ctx = this.ctx;
     const W = this.canvas.width;
     const H = this.canvas.height;
-    const history = engine.history || [];
+    const history = (typeof engine !== 'undefined' && engine?.history) ? engine.history : [];
 
     if (history.length < 2) {
+      this._updateTimelineUI(history, 0, Math.max(0, history.length - 1));
       ctx.fillStyle = '#8b949e';
       ctx.font = '14px sans-serif';
-      ctx.fillText('Coletando dados temporais... aguarde alguns ticks.', W / 2 - 130, H / 2);
+      ctx.fillText('Coletando dados temporais... aguarde alguns ticks.', W / 2 - 150, H / 2);
       return;
     }
 
-    const padL = 60, padR = 140, padT = 30, padB = 40;
+    const total = history.length;
+    const winCount = this._getEffectiveWindowCount(total);
+    if (this.followLive) {
+      this.chartStartIdx = Math.max(0, total - winCount);
+    }
+    const startIdx = Math.max(0, Math.min(total - winCount, this.chartStartIdx));
+    const endIdx = Math.min(total - 1, startIdx + winCount - 1);
+    const slice = history.slice(startIdx, endIdx + 1);
+
+    this._updateTimelineUI(history, startIdx, endIdx);
+
+    const catalog = engine.speciesCatalog || [];
+    if (this.visibleSpecies === null) {
+      this.visibleSpecies = new Set(catalog.map(s => s.name));
+    }
+    const activeSpecies = catalog.filter(sp => this.visibleSpecies.has(sp.name));
+
+    const padL = 60, padR = 195, padT = 26, padB = 40;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
 
-    // Encontra a população máxima registrada
-    let maxVal = 10;
-    history.forEach(h => {
-      Object.values(h.populations).forEach(v => { if (v > maxVal) maxVal = v; });
+    const getCount = (h, sp) => {
+      if (sp.type === 'plant') return h.plantSpecies?.[sp.name] ?? h.populations?.[sp.name] ?? 0;
+      return h.animalSpecies?.[sp.name] ?? h.populations?.[sp.name] ?? 0;
+    };
+
+    // Encontra a população máxima registrada apenas entre espécies visíveis na janela
+    let maxVal = 5;
+    slice.forEach(h => {
+      activeSpecies.forEach(sp => {
+        const v = getCount(h, sp);
+        if (v > maxVal) maxVal = v;
+      });
     });
     maxVal = Math.ceil(maxVal * 1.15);
 
@@ -248,7 +689,7 @@ populateGeneSpeciesSelect() {
     ctx.moveTo(padL, padT); ctx.lineTo(padL, H - padB); ctx.lineTo(W - padR, H - padB);
     ctx.stroke();
 
-    // Linhas de grade e valores no eixo Y
+    // Grade Y
     ctx.fillStyle = '#8b949e';
     ctx.font = '10px monospace';
     ctx.textAlign = 'right';
@@ -260,39 +701,109 @@ populateGeneSpeciesSelect() {
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
     }
 
-    // Desenha as curvas para cada espécie
-    const catalog = engine.speciesCatalog || [];
-    catalog.forEach(sp => {
+    // Rótulos de Tick no eixo X
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#8b949e';
+    const xMarks = Math.min(5, slice.length - 1);
+    for (let i = 0; i <= xMarks; i++) {
+      const sIdx = Math.round((i / Math.max(1, xMarks)) * (slice.length - 1));
+      const x = padL + (sIdx / Math.max(1, slice.length - 1)) * plotW;
+      ctx.fillText(`t${slice[sIdx].tick}`, x, H - padB + 14);
+    }
+
+    if (activeSpecies.length === 0) {
+      ctx.fillStyle = '#8b949e';
+      ctx.font = '13px sans-serif';
+      ctx.fillText('Nenhuma espécie selecionada no filtro acima.', padL + plotW / 2, H / 2);
+      return;
+    }
+
+    // Curvas por espécie filtrada
+    const rightLabels = [];
+    activeSpecies.forEach((sp) => {
       ctx.save();
       ctx.strokeStyle = sp.color;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
 
-      let started = false;
-      history.forEach((h, idx) => {
-        const count = h.populations[sp.name] || 0;
-        const x = padL + (idx / (history.length - 1)) * plotW;
+      slice.forEach((h, idx) => {
+        const count = getCount(h, sp);
+        const x = padL + (idx / Math.max(1, slice.length - 1)) * plotW;
         const y = padT + plotH - (count / maxVal) * plotH;
-
-        if (!started) { ctx.moveTo(x, y); started = true; }
-        else { ctx.lineTo(x, y); }
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
       });
       ctx.stroke();
 
-      // Rótulo na ponta da linha
-      const lastCount = history[history.length - 1].populations[sp.name] || 0;
-      const lastX = padL + plotW;
-      const lastY = padT + plotH - (lastCount / maxVal) * plotH;
-      ctx.fillStyle = sp.color;
-      ctx.font = 'bold 10px sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(`${sp.name} (${lastCount})`, lastX + 6, lastY + 3);
+      // Coleta rótulo à direita para evitar sobreposição
+      const lastCount = getCount(slice[slice.length - 1], sp);
+      const rawY = padT + plotH - (lastCount / maxVal) * plotH;
+      const clampedY = Math.max(padT + 10, Math.min(padT + plotH - 6, rawY));
+      const icon = sp.type === 'plant' ? '🌿' : '🦊';
+      const shortName = sp.name.length > 20 ? sp.name.slice(0, 19) + '…' : sp.name;
+      rightLabels.push({ y: clampedY, color: sp.color, text: `${icon} ${shortName} (${lastCount})` });
       ctx.restore();
     });
 
+    // Desenha rótulos à direita sem sobreposição
+    rightLabels.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < rightLabels.length; i++) {
+      if (rightLabels[i].y - rightLabels[i - 1].y < 14) {
+        rightLabels[i].y = rightLabels[i - 1].y + 14;
+      }
+    }
+    ctx.save();
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'left';
+    rightLabels.forEach(lbl => {
+      if (lbl.y <= padT + plotH + 6) {
+        ctx.fillStyle = lbl.color;
+        ctx.fillText(lbl.text, padL + plotW + 8, lbl.y + 3);
+      }
+    });
+    ctx.restore();
+
+    // Crosshair & tooltip interativo
+    if (this._hoverX !== null && this._hoverX >= padL && this._hoverX <= padL + plotW && slice.length >= 2) {
+      const ratio = (this._hoverX - padL) / plotW;
+      const hIdx = Math.max(0, Math.min(slice.length - 1, Math.round(ratio * (slice.length - 1))));
+      const snap = slice[hIdx];
+      const cx = padL + (hIdx / Math.max(1, slice.length - 1)) * plotW;
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cx, padT);
+      ctx.lineTo(cx, padT + plotH);
+      ctx.stroke();
+      ctx.restore();
+
+      // Tooltip compacto no canto superior esquerdo do gráfico
+      const lines = [`Tick ${snap.tick} (G${snap.generation})`];
+      activeSpecies.slice(0, 6).forEach(sp => {
+        lines.push(`${sp.name}: ${getCount(snap, sp)}`);
+      });
+      ctx.save();
+      const boxW = 175;
+      const boxH = 14 + lines.length * 14;
+      ctx.fillStyle = 'rgba(13, 17, 23, 0.90)';
+      ctx.strokeStyle = '#30363d';
+      ctx.fillRect(padL + 10, padT + 8, boxW, boxH);
+      ctx.strokeRect(padL + 10, padT + 8, boxW, boxH);
+      ctx.textAlign = 'left';
+      lines.forEach((line, i) => {
+        ctx.font = i === 0 ? 'bold 10px monospace' : '10px sans-serif';
+        ctx.fillStyle = i === 0 ? '#e6edf3' : (activeSpecies[i - 1]?.color || '#8b949e');
+        ctx.fillText(line, padL + 18, padT + 22 + i * 14);
+      });
+      ctx.restore();
+    }
+
     ctx.textAlign = 'center';
     ctx.fillStyle = '#8b949e';
-    ctx.fillText('Tempo (Ticks / Histórico Recente) ➔', padL + plotW / 2, H - 12);
+    ctx.font = '11px sans-serif';
+    ctx.fillText('Arraste o gráfico ou use a barra abaixo para navegar do início ao momento atual', padL + plotW / 2, H - 8);
   }
 
   // ── 3. RENDERIZADOR DA TRAJETÓRIA GÊNICA (SELEÇÃO NATURAL) ──
@@ -300,17 +811,29 @@ populateGeneSpeciesSelect() {
     const ctx = this.ctx;
     const W = this.canvas.width;
     const H = this.canvas.height;
-    const history = engine.history || [];
+    const history = (typeof engine !== 'undefined' && engine?.history) ? engine.history : [];
     const targetSp = this.selectedGeneSpecies;
 
     if (!targetSp || history.length < 2) {
+      this._updateTimelineUI(history, 0, Math.max(0, history.length - 1));
       ctx.fillStyle = '#8b949e';
       ctx.font = '14px sans-serif';
-      ctx.fillText('Selecione uma espécie para visualizar a frequência alélica.', W / 2 - 140, H / 2);
+      ctx.fillText('Selecione uma espécie para visualizar a frequência alélica.', W / 2 - 160, H / 2);
       return;
     }
 
-    const padL = 60, padR = 140, padT = 30, padB = 40;
+    const total = history.length;
+    const winCount = this._getEffectiveWindowCount(total);
+    if (this.followLive) {
+      this.chartStartIdx = Math.max(0, total - winCount);
+    }
+    const startIdx = Math.max(0, Math.min(total - winCount, this.chartStartIdx));
+    const endIdx = Math.min(total - 1, startIdx + winCount - 1);
+    const slice = history.slice(startIdx, endIdx + 1);
+
+    this._updateTimelineUI(history, startIdx, endIdx);
+
+    const padL = 60, padR = 195, padT = 26, padB = 40;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
 
@@ -333,6 +856,15 @@ populateGeneSpeciesSelect() {
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
     }
 
+    // Eixo X (Ticks)
+    ctx.textAlign = 'center';
+    const xMarks = Math.min(5, slice.length - 1);
+    for (let i = 0; i <= xMarks; i++) {
+      const sIdx = Math.round((i / Math.max(1, xMarks)) * (slice.length - 1));
+      const x = padL + (sIdx / Math.max(1, slice.length - 1)) * plotW;
+      ctx.fillText(`t${slice[sIdx].tick}`, x, H - padB + 14);
+    }
+
     const targetSpData = (engine.speciesCatalog || []).find(s => s.name === targetSp);
     const isPlant = targetSpData?.type === 'plant';
 
@@ -345,9 +877,12 @@ populateGeneSpeciesSelect() {
       { key: 'size', name: 'Porte (Massa)', color: '#58a6ff' },
       { key: 'speed', name: 'Velocidade', color: '#3fb950' },
       { key: 'dietMeat', name: 'Dieta Carnívora', color: '#f78166' },
+      { key: 'sociability', name: 'Sociabilidade', color: '#d2a8ff' },
+      { key: 'parentalCare', name: 'Cuidado Parental', color: '#79c0ff' },
       { key: 'thermal', name: 'Adaptação Térmica', color: '#ffa657' }
     ];
 
+    const geneLabels = [];
     trackedGenes.forEach(tg => {
       ctx.save();
       ctx.strokeStyle = tg.color;
@@ -355,18 +890,17 @@ populateGeneSpeciesSelect() {
       ctx.beginPath();
 
       let started = false;
-      let lastVal = 0;
+      let lastVal = 0.5;
 
-      history.forEach((h, idx) => {
-        const geneData = h.meanGenes[targetSp];
+      slice.forEach((h, idx) => {
+        const geneData = h.speciesGeneAverages?.[targetSp] || h.meanGenes?.[targetSp];
         let val = 0.5;
         if (geneData && geneData[tg.key] !== undefined) {
           val = geneData[tg.key];
-          // Normaliza thermal (-1 a 1 para 0 a 1)
           if (tg.key === 'thermal') val = (val + 1) / 2;
         }
 
-        const x = padL + (idx / (history.length - 1)) * plotW;
+        const x = padL + (idx / Math.max(1, slice.length - 1)) * plotW;
         const y = padT + plotH - val * plotH;
 
         if (!started) { ctx.moveTo(x, y); started = true; }
@@ -375,19 +909,30 @@ populateGeneSpeciesSelect() {
       });
       ctx.stroke();
 
-      // Legenda à direita
-      const lastX = padL + plotW;
-      const lastY = padT + plotH - lastVal * plotH;
-      ctx.fillStyle = tg.color;
-      ctx.font = 'bold 10px sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(`${tg.name} (${Math.round(lastVal * 100)}%)`, lastX + 6, lastY + 3);
+      const lastY = Math.max(padT + 10, Math.min(padT + plotH - 6, padT + plotH - lastVal * plotH));
+      geneLabels.push({ y: lastY, color: tg.color, text: `${tg.name} (${Math.round(lastVal * 100)}%)` });
       ctx.restore();
     });
 
+    geneLabels.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < geneLabels.length; i++) {
+      if (geneLabels[i].y - geneLabels[i - 1].y < 14) {
+        geneLabels[i].y = geneLabels[i - 1].y + 14;
+      }
+    }
+    ctx.save();
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'left';
+    geneLabels.forEach(lbl => {
+      ctx.fillStyle = lbl.color;
+      ctx.fillText(lbl.text, padL + plotW + 8, lbl.y + 3);
+    });
+    ctx.restore();
+
     ctx.textAlign = 'center';
     ctx.fillStyle = '#8b949e';
-    ctx.fillText(`Média Genética ao Longo das Gerações: ${targetSp}`, padL + plotW / 2, H - 12);
+    ctx.font = '11px sans-serif';
+    ctx.fillText(`Média Genética ao Longo do Tempo: ${targetSp} (Arraste para navegar)`, padL + plotW / 2, H - 8);
   }
 }
 
