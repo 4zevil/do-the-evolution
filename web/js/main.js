@@ -9,10 +9,16 @@ import { AnimalCreatorController } from './controllers/AnimalCreatorController.j
 import { PlantCreatorController } from './controllers/PlantCreatorController.js';
 import { WorldCreatorController } from './controllers/WorldCreatorController.js';
 import { SimulationController } from './controllers/SimulationController.js';
+import { PreviewRenderer } from './renderer.js';
 
-// Instância global do motor de simulação (acessível pelo sistema e UI)
+// Instância global do motor de simulação e renderizador de previews (POO)
 const engine = new SimulationEngine();
+const previewRenderer = PreviewRenderer.getShared();
 window.engine = engine;
+window.previewRenderer = previewRenderer;
+window.drawCreature = previewRenderer.drawCreature.bind(previewRenderer);
+window.drawPlant = previewRenderer.drawPlant.bind(previewRenderer);
+window.drawWorldPreview = previewRenderer.drawWorldPreview.bind(previewRenderer);
 window.SEASONS = SEASONS;
 window.HARD_CRASH_FAILSAFE = HARD_CRASH_FAILSAFE;
 window.SPECIES_PALETTE = SPECIES_PALETTE;
@@ -65,6 +71,8 @@ export {
 // UI & Navegação
 window.showPage = UIController.showPage.bind(UIController);
 window.toast = UIController.toast.bind(UIController);
+window.notifyNewSpecies = UIController.notifyNewSpecies.bind(UIController);
+window.toggleSpeciesAlerts = UIController.toggleSpeciesAlerts.bind(UIController);
 window.switchSidePanel = UIController.switchSidePanel.bind(UIController);
 window.updateSideConsole = UIController.updateSideConsole.bind(UIController);
 window.setMapViewMode = UIController.setMapViewMode.bind(UIController);
@@ -134,6 +142,7 @@ window.viewAnalyticsFromExtinction = SimulationController.viewAnalyticsFromExtin
 window.applyWorldEvoPreset = SimulationController.applyWorldEvoPreset.bind(SimulationController);
 window.toggleSimplifiedSprites = SimulationController.toggleSimplifiedSprites.bind(SimulationController);
 window.updateSimplifiedButtonUI = SimulationController.updateSimplifiedButtonUI.bind(SimulationController);
+window.toggleMapViewportLock = SimulationController.toggleMapViewportLock.bind(SimulationController);
 window.toggleMeteorMode = SimulationController.toggleMeteorMode.bind(SimulationController);
 window.triggerMeteorImpactAt = SimulationController.triggerMeteorImpactAt.bind(SimulationController);
 window.shiftClimateGlobal = SimulationController.shiftClimateGlobal.bind(SimulationController);
@@ -150,5 +159,7 @@ document.addEventListener('DOMContentLoaded', () => {
   WorldCreatorController.init();
   SimulationController.init();
   SimulationController.updateSimplifiedButtonUI();
+  SimulationController.updateMapViewportLockUI();
+  UIController.updateSpeciesAlertsButtonUI();
   UIController.showPage('menu');
 });

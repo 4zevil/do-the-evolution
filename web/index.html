@@ -27,7 +27,7 @@ java -cp bin com.evolucao.server.SimulationServer
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Simulador de Ecossistema e Evolução Natural</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/style.css?v=5" />
 </head>
 <body>
 
@@ -860,6 +860,12 @@ java -cp bin com.evolucao.server.SimulationServer
         <button id="btn-toggle-simplified" class="btn btn-secondary btn-sm" onclick="toggleSimplifiedSprites()" title="Alternar Modo de Alto Desempenho (Sprites Simplificados)">
           ⚡ Modo Rápido: Desligado
         </button>
+        <button id="btn-toggle-map-lock" class="btn btn-secondary btn-sm active" onclick="toggleMapViewportLock()" title="Impede que o mapa desça ou a tela role quando novas espécies entram no Censo">
+          📌 Fixar Mapa: Ativo
+        </button>
+        <button id="btn-toggle-species-alerts" class="btn btn-secondary btn-sm active" onclick="toggleSpeciesAlerts()" title="Ativa ou silencia os alertas na tela sempre que surge uma nova espécie">
+          🔔 Avisos Espécie: Ativo
+        </button>
         <button id="btn-trigger-meteor" class="btn btn-danger btn-sm" onclick="toggleMeteorMode()" title="Catástrofe: Lançar Meteoro (Clique para mirar no mapa ou clique novamente para impacto aleatório)">
           ☄️ Meteoro
         </button>
@@ -1576,10 +1582,9 @@ java -cp bin com.evolucao.server.SimulationServer
   <div id="toast"></div>
 
   <!-- SCRIPTS DO SISTEMA -->
-  <script src="js/renderer.js?v=3"></script>
-  <script src="js/paint.js?v=3"></script>
-  <script src="js/console.js?v=3"></script>
-  <script src="js/analytics.js?v=3"></script>
-  <script type="module" src="js/main.js?v=3"></script>
+  <script src="js/paint.js?v=5"></script>
+  <script src="js/console.js?v=5"></script>
+  <script src="js/analytics.js?v=5"></script>
+  <script type="module" src="js/main.js?v=5"></script>
 </body>
 </html>

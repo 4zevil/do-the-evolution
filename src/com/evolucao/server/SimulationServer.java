@@ -124,7 +124,10 @@ public class SimulationServer {
                 isPred ? 0.65 : 0.50,
                 isPred ? 0.18 : 0.08,
                 0.0,
-                isPred ? 25.0 : 95.0
+                isPred ? 25.0 : 95.0,
+                isPred ? 0.78 : 0.72,
+                isPred ? 0.75 : 0.45,
+                isPred ? 0.0  : 0.25
             );
             animal.setAge(180 + (int) (Math.random() * 140));
             engine.addAnimal(animal);
@@ -711,6 +714,7 @@ public class SimulationServer {
         int colorHue;
         double meat, plantDiet, carcassDiet;
         double aquatic, speed, health;
+        double sociability, parentalCare, breedingSeason;
         String lifeStage;
         String state;
         boolean hasFruit;
@@ -736,6 +740,9 @@ public class SimulationServer {
             c.aquatic = round2(a.getAquatic());
             c.speed = round2(a.getSpeed());
             c.health = round2(a.getHealth());
+            c.sociability = round2(a.getSociability());
+            c.parentalCare = round2(a.getParentalCare());
+            c.breedingSeason = round2(a.getBreedingSeason());
             c.lifeStage = a.getLifeStageKey();
             c.state = a.getState();
             c.energy = round1(a.getEnergy());
@@ -798,6 +805,9 @@ public class SimulationServer {
                 sb.append(",\"aquatic\":").append(fmt(aquatic));
                 sb.append(",\"speed\":").append(fmt(speed));
                 sb.append(",\"health\":").append(fmt(health));
+                sb.append(",\"sociability\":").append(fmt(sociability));
+                sb.append(",\"parentalCare\":").append(fmt(parentalCare));
+                sb.append(",\"breedingSeason\":").append(fmt(breedingSeason));
                 sb.append(",\"lifeStage\":\"").append(lifeStage).append('"');
                 sb.append(",\"energy\":").append(fmt(energy));
                 sb.append(",\"maxEnergy\":").append(fmt(maxEnergy));
@@ -1063,6 +1073,9 @@ public class SimulationServer {
               .append(",\"gestation\":").append(fmt(round2(a.getGestation())))
               .append(",\"offspringCount\":").append(fmt(round2(a.getOffspringCount())))
               .append(",\"aggression\":").append(fmt(round2(a.getAggression())))
+              .append(",\"sociability\":").append(fmt(round2(a.getSociability())))
+              .append(",\"parentalCare\":").append(fmt(round2(a.getParentalCare())))
+              .append(",\"breedingSeason\":").append(fmt(round2(a.getBreedingSeason())))
               .append(",\"health\":").append(fmt(round2(a.getHealth())))
               .append(",\"aquatic\":").append(fmt(round2(a.getAquatic())))
               .append(",\"thermal\":").append(fmt(round2(a.getThermal())))

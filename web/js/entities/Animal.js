@@ -433,8 +433,9 @@ export class Animal extends Organism {
                 speciationThreshold: speciation.threshold
               }
             );
-            if (isNew && typeof toast === 'function') {
-              toast('🌿 Nova Linhagem Vegetal (Zoocoria): "' + childSpeciesName + '" germinou após dispersão animal!');
+            if (isNew) {
+              const fn = typeof notifyNewSpecies === 'function' ? notifyNewSpecies : (typeof toast === 'function' ? toast : null);
+              if (fn) fn('🌿 Nova Linhagem Vegetal (Zoocoria): "' + childSpeciesName + '" germinou após dispersão animal!');
             }
           }
 
@@ -666,8 +667,9 @@ export class Animal extends Organism {
           }
         );
 
-        if (isNew && typeof toast === 'function') {
-          toast(`🧬 Nova Espécie: "${finalSpeciesName}" surgiu por adaptação de ${speciationCheck.traitName}!`);
+        if (isNew) {
+          const fn = typeof notifyNewSpecies === 'function' ? notifyNewSpecies : (typeof toast === 'function' ? toast : null);
+          if (fn) fn(`🧬 Nova Espécie: "${finalSpeciesName}" surgiu por adaptação de ${speciationCheck.traitName}!`);
         }
       }
 
@@ -943,7 +945,10 @@ export class Animal extends Organism {
       }
 
       // C. Herbivoria (Velocidade de cruzeiro econômica)
-      if (!targetX && (g.diet?.plant || 0) > 0.15 && engine.plants.length > 0) {
+      const plantDiet = g.diet?.plant || 0;
+      const isTrueCarnivore = (g.diet?.meat || 0) > 0.45;
+      const plantHungerThreshold = isTrueCarnivore ? this.maxEnergy * 0.20 : 85.0;
+      if (!targetX && plantDiet > 0.15 && this.energy < plantHungerThreshold && engine.plants.length > 0) {
         let bestPlant = null, minPlDist = viewDist;
         engine.plants.forEach(p => {
           if (!p || p.growth < 0.15) return;
@@ -976,7 +981,8 @@ export class Animal extends Organism {
             }
 
             const calories = (Math.max(0.06, biteAmount) / 0.20) * (bestPlant.hasFruit ? 26.0 : 18.0);
-            this.gainEnergy(calories * 0.85);
+            const plantAffinityScale = isTrueCarnivore ? 0.22 : Math.min(1.0, Math.max(0.25, plantDiet / 0.55));
+            this.gainEnergy(calories * 0.85 * plantAffinityScale);
 
             bestPlant.energy -= biteAmount * 16.0;
 
@@ -1045,110 +1051,16 @@ export class Animal extends Organism {
     }
 
     // 3.5 CUIDADO PARENTAL (Pais protegem e alimentam filhotes; filhotes seguem pais)
-    const parentalCare = g.parentalCare ?? 0.35;
-    if (parentalCare >= 0.40) {
-      if (this.lifeStage !== 'juvenile') {
-        let needyOffspring = null;
-        let minOffDist = viewDist * 1.5;
-        for (let i = 0; i < engine.animals.length; i++) {
-          const other = engine.animals[i];
-          if (other.alive && other.parentId === this.id && other.lifeStage === 'juvenile') {
-            const d = Math.hypot(other.x - this.x, other.y - this.y);
-            if (d < minOffDist) {
-              minOffDist = d;
-              needyOffspring = other;
-            }
-          }
-        }
-        if (needyOffspring) {
-          // Compartilha energia com o filhote se estiver próximo e o pai tiver reserva
-          if (minOffDist < 32 && needyOffspring.energy < needyOffspring.maxEnergy * 0.65 && this.energy > this.maxEnergy * 0.50) {
-            const transfer = Math.min(0.65 * parentalCare, (this.energy - this.maxEnergy * 0.45) * 0.15);
-            if (transfer > 0.05) {
-              needyOffspring.gainEnergy(transfer);
-              this.energy -= transfer * 0.85;
-              this.stateLabel = '🍼 Alimentando Filhote';
-            }
-          }
-          // Se não tem alvo prioritário, fica perto do filhote
-          if (targetX === null && minOffDist > 28) {
-            targetX = needyOffspring.x;
-            targetY = needyOffspring.y;
-            desiredSpeed = this.cruiseSpeed * 1.05;
-            this.stateLabel = '🛡️ Protegendo Filhote';
-          }
-        }
-      } else if (this.parentId && targetX === null) {
-        // Filhote segue o pai/mãe se estiver por perto
-        for (let i = 0; i < engine.animals.length; i++) {
-          const parent = engine.animals[i];
-          if (parent.alive && parent.id === this.parentId && (parent.genes?.parentalCare ?? 0) >= 0.40) {
-            const d = Math.hypot(parent.x - this.x, parent.y - this.y);
-            if (d > 24 && d < viewDist * 1.5) {
-              targetX = parent.x;
-              targetY = parent.y;
-              desiredSpeed = this.cruiseSpeed * 1.05;
-              this.stateLabel = '🐣 Seguindo os Pais';
-            }
-            break;
-          }
-        }
-      }
+    const careTarget = this._applyParentalCare(engine, viewDist, desiredSpeed, targetX !== null);
+    if (careTarget) {
+      targetX = careTarget.x;
+      targetY = careTarget.y;
+      desiredSpeed = careTarget.desiredSpeed;
     }
 
     // 4. SOCIABILIDADE (Andar em grupo/bando vs solitário quando não há alvo prioritário)
-    const sociability = g.sociability ?? 0.40;
     if (targetX === null) {
-      let groupX = 0, groupY = 0, groupVx = 0, groupVy = 0, groupCount = 0;
-      let sepX = 0, sepY = 0;
-      const flockRadius = viewDist * 1.15;
-
-      for (let i = 0; i < engine.animals.length; i++) {
-        const other = engine.animals[i];
-        if (other === this || !other.alive || other.speciesName !== this.speciesName) continue;
-        const dx = other.x - this.x;
-        const dy = other.y - this.y;
-        const d = Math.hypot(dx, dy);
-        if (d > 0 && d < flockRadius) {
-          groupX += other.x;
-          groupY += other.y;
-          groupVx += other.vx;
-          groupVy += other.vy;
-          groupCount++;
-          if (d < 18) {
-            sepX -= dx / d;
-            sepY -= dy / d;
-          }
-        }
-      }
-
-      if (groupCount > 0) {
-        if (sociability >= 0.45) {
-          const cx = groupX / groupCount;
-          const cy = groupY / groupCount;
-          const distToCenter = Math.hypot(cx - this.x, cy - this.y);
-          if (distToCenter > 26) {
-            const cohWeight = (sociability - 0.35) * 0.55;
-            const cohAngle = Math.atan2(cy - this.y, cx - this.x);
-            this.vx += Math.cos(cohAngle) * desiredSpeed * cohWeight * 0.25;
-            this.vy += Math.sin(cohAngle) * desiredSpeed * cohWeight * 0.25;
-            if (this.stateLabel === 'Forrageando') this.stateLabel = '🦌 Em Bando';
-          }
-          // Alinhamento suave com o bando + separação para não empilhar
-          this.vx += ((groupVx / groupCount) * 0.08 + sepX * 0.15) * sociability;
-          this.vy += ((groupVy / groupCount) * 0.08 + sepY * 0.15) * sociability;
-        } else if (sociability < 0.25) {
-          // Solitário: evita proximidade de outros da mesma espécie
-          const cx = groupX / groupCount;
-          const cy = groupY / groupCount;
-          const distToCenter = Math.hypot(cx - this.x, cy - this.y);
-          if (distToCenter < 42) {
-            const awayAngle = Math.atan2(this.y - cy, this.x - cx);
-            this.vx += Math.cos(awayAngle) * desiredSpeed * 0.25;
-            this.vy += Math.sin(awayAngle) * desiredSpeed * 0.25;
-          }
-        }
-      }
+      this._applySociability(engine, viewDist, desiredSpeed);
     }
 
     if (targetX !== null && targetY !== null) {
@@ -1171,5 +1083,110 @@ export class Animal extends Organism {
     }
 
     this.updateStamina(wantsSprint, curSpeed);
+  }
+
+  /**
+   * Comportamento POO de cuidado parental: transferência de energia e proteção de filhotes.
+   */
+  _applyParentalCare(engine, viewDist, desiredSpeed, hasPriorityTarget) {
+    const parentalCare = this.genes?.parentalCare ?? 0.35;
+    if (parentalCare < 0.40) return null;
+
+    if (this.lifeStage !== 'juvenile') {
+      let needyOffspring = null;
+      let minOffDist = viewDist * 1.5;
+      for (let i = 0; i < engine.animals.length; i++) {
+        const other = engine.animals[i];
+        if (other.alive && other.parentId === this.id && other.lifeStage === 'juvenile') {
+          const d = Math.hypot(other.x - this.x, other.y - this.y);
+          if (d < minOffDist) {
+            minOffDist = d;
+            needyOffspring = other;
+          }
+        }
+      }
+      if (!needyOffspring) return null;
+
+      if (minOffDist < 32 && needyOffspring.energy < needyOffspring.maxEnergy * 0.65 && this.energy > this.maxEnergy * 0.50) {
+        const transfer = Math.min(0.65 * parentalCare, (this.energy - this.maxEnergy * 0.45) * 0.15);
+        if (transfer > 0.05) {
+          needyOffspring.gainEnergy(transfer);
+          this.energy -= transfer * 0.85;
+          this.stateLabel = '🍼 Alimentando Filhote';
+        }
+      }
+
+      if (!hasPriorityTarget && minOffDist > 28) {
+        this.stateLabel = '🛡️ Protegendo Filhote';
+        return { x: needyOffspring.x, y: needyOffspring.y, desiredSpeed: this.cruiseSpeed * 1.05 };
+      }
+      return null;
+    }
+
+    if (this.parentId && !hasPriorityTarget) {
+      for (let i = 0; i < engine.animals.length; i++) {
+        const parent = engine.animals[i];
+        if (parent.alive && parent.id === this.parentId && (parent.genes?.parentalCare ?? 0) >= 0.40) {
+          const d = Math.hypot(parent.x - this.x, parent.y - this.y);
+          if (d > 24 && d < viewDist * 1.5) {
+            this.stateLabel = '🐣 Seguindo os Pais';
+            return { x: parent.x, y: parent.y, desiredSpeed: this.cruiseSpeed * 1.05 };
+          }
+          break;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Comportamento POO de sociabilidade: coesão/alinhamento de bando ou afastamento solitário.
+   */
+  _applySociability(engine, viewDist, desiredSpeed) {
+    const sociability = this.genes?.sociability ?? 0.40;
+    let groupX = 0, groupY = 0, groupVx = 0, groupVy = 0, groupCount = 0;
+    let sepX = 0, sepY = 0;
+    const flockRadius = viewDist * 1.15;
+
+    for (let i = 0; i < engine.animals.length; i++) {
+      const other = engine.animals[i];
+      if (other === this || !other.alive || other.speciesName !== this.speciesName) continue;
+      const dx = other.x - this.x;
+      const dy = other.y - this.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0 && d < flockRadius) {
+        groupX += other.x;
+        groupY += other.y;
+        groupVx += other.vx;
+        groupVy += other.vy;
+        groupCount++;
+        if (d < 18) {
+          sepX -= dx / d;
+          sepY -= dy / d;
+        }
+      }
+    }
+
+    if (groupCount === 0) return;
+
+    const cx = groupX / groupCount;
+    const cy = groupY / groupCount;
+    const distToCenter = Math.hypot(cx - this.x, cy - this.y);
+
+    if (sociability >= 0.45) {
+      if (distToCenter > 26) {
+        const cohWeight = (sociability - 0.35) * 0.55;
+        const cohAngle = Math.atan2(cy - this.y, cx - this.x);
+        this.vx += Math.cos(cohAngle) * desiredSpeed * cohWeight * 0.25;
+        this.vy += Math.sin(cohAngle) * desiredSpeed * cohWeight * 0.25;
+        if (this.stateLabel === 'Forrageando') this.stateLabel = '🦌 Em Bando';
+      }
+      this.vx += ((groupVx / groupCount) * 0.08 + sepX * 0.15) * sociability;
+      this.vy += ((groupVy / groupCount) * 0.08 + sepY * 0.15) * sociability;
+    } else if (sociability < 0.25 && distToCenter < 42) {
+      const awayAngle = Math.atan2(this.y - cy, this.x - cx);
+      this.vx += Math.cos(awayAngle) * desiredSpeed * 0.25;
+      this.vy += Math.sin(awayAngle) * desiredSpeed * 0.25;
+    }
   }
 }

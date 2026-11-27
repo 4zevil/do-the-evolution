@@ -3,6 +3,7 @@
 // ====================================================
 
 import { UIController } from './UIController.js';
+import { PreviewRenderer } from '../renderer.js';
 
 export const DEFAULT_PLANT_GENES = {
   height: 0.5,
@@ -102,11 +103,15 @@ export class PlantCreatorController {
     }
 
     const groundY = H * 0.68;
-    if (typeof window.drawPlant === 'function') {
-      window.drawPlant(ctx, PlantCreatorController.currentGenes, W / 2, groundY, 1.45, PlantCreatorController.currentImages, () => {
-        PlantCreatorController.renderPreview();
-      });
-    }
+    PreviewRenderer.getShared().drawPlant(
+      ctx,
+      PlantCreatorController.currentGenes,
+      W / 2,
+      groundY,
+      1.45,
+      PlantCreatorController.currentImages,
+      () => PlantCreatorController.renderPreview()
+    );
 
     ctx.fillStyle = 'rgba(13, 17, 23, 0.75)';
     ctx.fillRect(0, H - 28, W, 28);
@@ -152,12 +157,10 @@ export class PlantCreatorController {
     const mCtx = mini.getContext('2d');
     mCtx.fillStyle = '#09130c';
     mCtx.fillRect(0, 0, 80, 80);
-    if (typeof window.drawPlant === 'function') {
-      window.drawPlant(mCtx, genes, 40, 56, 0.65, customImages || {}, () => {
-        const updated = PlantCreatorController.generateThumbnail(genes, customImages, null);
-        if (onAsyncReady) onAsyncReady(updated);
-      });
-    }
+    PreviewRenderer.getShared().drawPlant(mCtx, genes, 40, 56, 0.65, customImages || {}, () => {
+      const updated = PlantCreatorController.generateThumbnail(genes, customImages, null);
+      if (onAsyncReady) onAsyncReady(updated);
+    });
     return mini.toDataURL('image/png');
   }
 
@@ -209,9 +212,14 @@ export class PlantCreatorController {
     const eCtx = exp.getContext('2d');
     eCtx.fillStyle = '#09130c';
     eCtx.fillRect(0, 0, 450, 450);
-    if (typeof window.drawPlant === 'function') {
-      window.drawPlant(eCtx, PlantCreatorController.currentGenes, 225, 310, 3.2, PlantCreatorController.currentImages);
-    }
+    PreviewRenderer.getShared().drawPlant(
+      eCtx,
+      PlantCreatorController.currentGenes,
+      225,
+      310,
+      3.2,
+      PlantCreatorController.currentImages
+    );
 
     const a = document.createElement('a');
     a.href = exp.toDataURL('image/png');

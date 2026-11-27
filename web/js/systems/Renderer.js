@@ -4,6 +4,7 @@
 // ====================================================
 
 import { SEASONS } from '../core/constants.js';
+import { MorphologyRenderer, PreviewRenderer } from '../renderer.js';
 
 // Paleta RGB base para interpolação suave de biomas no terreno offline
 const BIOME_RGB = {
@@ -128,6 +129,8 @@ export class Renderer {
     this._lastLensSeason = -1;
     this._lastLensClimate = null;
     this._lastLensImpact = -1;
+
+    this._previewRenderer = PreviewRenderer.getShared();
   }
 
   render() {
@@ -228,16 +231,16 @@ export class Renderer {
 
         const imgs = plant.customImages;
         const hasCustom = imgs && (imgs.roots || imgs.stem || imgs.leaves || imgs.thorns || imgs.fruit);
-        if (hasCustom && typeof window !== 'undefined' && typeof window.drawPlant === 'function') {
+        if (hasCustom) {
           const pScale = 0.35 + (plant.growth || 0.5) * 0.35;
           // Preserva regra: só exibe fruto customizado quando hasFruit === true
           if (plant.hasFruit) {
-            window.drawPlant(ctx, plant.genes, plant.x, plant.y + 4, pScale, imgs);
+            this._previewRenderer.drawPlant(ctx, plant.genes, plant.x, plant.y + 4, pScale, imgs);
           } else {
             const g = plant.genes || {};
             const savedAttr = g.fruitAttraction;
             g.fruitAttraction = 0;
-            window.drawPlant(ctx, g, plant.x, plant.y + 4, pScale, imgs);
+            this._previewRenderer.drawPlant(ctx, g, plant.x, plant.y + 4, pScale, imgs);
             g.fruitAttraction = savedAttr;
           }
         } else {
@@ -315,7 +318,7 @@ export class Renderer {
 
         const imgs = anim.customImages;
         const hasCustom = imgs && (imgs.body || imgs.limbs || imgs.jaw || imgs.eyes || imgs.detail);
-        if (hasCustom && typeof window !== 'undefined' && typeof window.drawCreature === 'function') {
+        if (hasCustom) {
           const stage = this._getAnimalLifeStage(anim);
           const stageScale = stage === 0 ? 0.68 : (stage === 2 ? 0.94 : 1.0);
           const aScale = (0.35 + animSize * 0.35) * stageScale;
@@ -324,7 +327,7 @@ export class Renderer {
           ctx.save();
           ctx.translate(anim.x, anim.y);
           ctx.rotate(heading);
-          window.drawCreature(ctx, anim.genes || {}, 0, 0, aScale, imgs);
+          this._previewRenderer.drawCreature(ctx, anim.genes || {}, 0, 0, aScale, imgs);
           ctx.restore();
         } else {
           this._drawAnimalVector(ctx, anim, tick);
@@ -434,46 +437,15 @@ export class Renderer {
     const aggression = g.aggression ?? 0.3;
     const aquatic = g.aquatic ?? 0.15;
     const thermal = g.thermal ?? 0.0;
-    const hue = g.colorHue ?? 120;
 
-    const diet = g.diet;
-    const meat = diet ? (diet.meat ?? 0.05) : 0.05;
-    const plant = diet ? (diet.plant ?? 0.85) : 0.85;
-    const carcass = diet ? (diet.carcass ?? 0.10) : 0.10;
-
-    const isScavenger = (carcass >= 0.35) || (carcass > meat && carcass > plant);
-    const isCarnivore = !isScavenger && (meat > 0.45 || (meat > plant && meat >= 0.35));
-
+    const dietProfile = MorphologyRenderer.getDietProfile(g);
     const stage = this._getAnimalLifeStage(anim); // 0=juvenile, 1=adult, 2=senescent
     const showOrnaments = stage !== 0;
     const ageProgress = Math.min(1, (anim.age || 0) / 60);
     const stageScale = stage === 0 ? (0.60 + 0.18 * ageProgress) : (stage === 2 ? 0.95 : 1.0);
-
-    // Cor com dessaturação aritmética para senescentes (evita ctx.filter lento)
-    const baseSat = 62 + meat * 26;
-    const baseLight = 36 + health * 16;
-    let sat, light;
-    if (stage === 2) {
-      sat = (baseSat * 0.42) | 0;
-      light = Math.min(62, (baseLight + 6) | 0);
-    } else if (stage === 0) {
-      sat = Math.min(92, (baseSat * 1.05) | 0);
-      light = Math.min(60, (baseLight + 7) | 0);
-    } else {
-      sat = baseSat | 0;
-      light = baseLight | 0;
-    }
-
-    const bodyColor = `hsl(${hue}, ${sat}%, ${light}%)`;
-    const limbColor = `hsl(${hue}, ${Math.max(14, sat - 10)}%, ${Math.max(16, light - 14)}%)`;
-    const plateColor = `hsl(${hue}, ${Math.max(12, sat - 14)}%, ${Math.max(14, light - 19)}%)`;
-    const armored = showOrnaments && (health > 0.55 || aggression > 0.50);
-    const outlineColor = armored
-      ? `hsl(${hue}, ${sat}%, ${Math.max(11, light - 24)}%)`
-      : `hsl(${hue}, ${sat}%, ${Math.max(15, light - 16)}%)`;
+    const palette = MorphologyRenderer.computeAnimalPalette(g, stage, showOrnaments);
 
     const baseR = (6.0 + size * 6.5) * stageScale;
-    // Silhueta mais alongada quando speed é alto
     const elongation = 1.02 + speed * 0.58;
     const rx = baseR * elongation;
     const ry = baseR * (0.90 - speed * 0.18);
@@ -487,239 +459,24 @@ export class Renderer {
     ctx.translate(anim.x, anim.y);
     ctx.rotate(heading);
 
-    // ── CAMADA 1: Locomoção (Nadadeiras/Cauda oscilante ou Patas) ──
-    const isAquatic = aquatic > 0.5;
-    if (isAquatic) {
-      const swing = swimOsc * (0.36 + speed * 0.25);
-      const tailLen = baseR * (0.72 + speed * 0.38);
-      const tailTipX = -rx - tailLen;
-      const tailTipY = swing * baseR * 0.95;
-      const flukeSpan = baseR * 0.44;
+    MorphologyRenderer.drawAnimalLocomotion(ctx, {
+      baseR, rx, ry, speed, aquatic, dietProfile, limbColor: palette.limbColor, swimOsc
+    });
+    MorphologyRenderer.drawAnimalBodyAndArmor(ctx, {
+      rx, ry, health, aggression, thermal, palette, showOrnaments, lineScale: 1
+    });
+    MorphologyRenderer.drawAnimalMouth(ctx, {
+      baseR, rx, ry, dietProfile, limbColor: palette.limbColor, outlineColor: palette.outlineColor, showOrnaments, lineScale: 1
+    });
 
-      // Cauda hidrodinâmica + nadadeira caudal oscilante
-      ctx.fillStyle = limbColor;
-      ctx.beginPath();
-      ctx.moveTo(-rx * 0.72, -ry * 0.30);
-      ctx.quadraticCurveTo(-rx * 1.10, tailTipY * 0.45, tailTipX - flukeSpan * 0.35, tailTipY - flukeSpan);
-      ctx.lineTo(tailTipX + baseR * 0.18, tailTipY);
-      ctx.lineTo(tailTipX - flukeSpan * 0.35, tailTipY + flukeSpan);
-      ctx.quadraticCurveTo(-rx * 1.10, tailTipY * 0.45, -rx * 0.72, ry * 0.30);
-      ctx.closePath();
-      ctx.fill();
-
-      // Nadadeiras laterais oscilantes
-      const finLen = baseR * (0.55 + speed * 0.22);
-      const finWid = baseR * 0.25;
-      for (let s = -1; s <= 1; s += 2) {
-        const finSwing = swing * 0.55 * s;
-        const bx = rx * 0.15;
-        const by = s * ry * 0.78;
-        const tipX = bx - finLen * (0.65 + finSwing * 0.25);
-        const tipY = by + s * finLen * (0.72 - finSwing * 0.20);
-        ctx.beginPath();
-        ctx.moveTo(bx + finWid * 0.4, by);
-        ctx.quadraticCurveTo(bx - finLen * 0.15, tipY, tipX, tipY);
-        ctx.quadraticCurveTo(bx - finLen * 0.45, by + s * finWid * 0.3, bx - finWid * 0.5, by);
-        ctx.closePath();
-        ctx.fill();
-      }
-    } else {
-      // Cauda terrestre discreta
-      ctx.strokeStyle = limbColor;
-      ctx.lineWidth = Math.max(1.4, baseR * 0.22);
-      ctx.lineCap = 'round';
-      if (!isScavenger && !isCarnivore) {
-        // Herbívoro: cauda curta arredondada
-        ctx.fillStyle = limbColor;
-        ctx.beginPath();
-        ctx.arc(-rx * 0.96, 0, baseR * 0.24, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        // Carnívoro / necrófago: cauda flexível
-        const tLen = baseR * (0.50 + speed * 0.32);
-        ctx.beginPath();
-        ctx.moveTo(-rx * 0.85, 0);
-        ctx.quadraticCurveTo(-rx - tLen * 0.5, swimOsc * baseR * 0.18, -rx - tLen, swimOsc * baseR * 0.25);
-        ctx.stroke();
-      }
-
-      // 4 patas laterais compactas
-      const legReach = baseR * (0.34 + speed * 0.24);
-      const pawR = Math.max(1.1, baseR * 0.16);
-      ctx.strokeStyle = limbColor;
-      ctx.fillStyle = limbColor;
-      ctx.lineWidth = Math.max(1.3, baseR * 0.20);
-      for (let s = -1; s <= 1; s += 2) {
-        // Pata dianteira
-        const fx = rx * 0.40;
-        const fy = s * ry * 0.72;
-        const fex = fx + baseR * 0.18;
-        const fey = fy + s * legReach;
-        ctx.beginPath();
-        ctx.moveTo(fx, fy);
-        ctx.lineTo(fex, fey);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(fex, fey, pawR, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Pata traseira
-        const hx = -rx * 0.44;
-        const hy = s * ry * 0.70;
-        const hex = hx - baseR * 0.22;
-        const hey = hy + s * legReach;
-        ctx.beginPath();
-        ctx.moveTo(hx, hy);
-        ctx.lineTo(hex, hey);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(hex, hey, pawR, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    // ── CAMADA 2: Corpo & Placas Dorsais / Contorno Reforçado ──
-    ctx.fillStyle = bodyColor;
-    ctx.strokeStyle = outlineColor;
-    ctx.lineWidth = armored ? (1.8 + (health + aggression) * 0.85) : 1.15;
-
-    ctx.beginPath();
-    ctx.moveTo(rx, 0);
-    ctx.bezierCurveTo(rx * 0.95, -ry * 0.85, rx * 0.15, -ry * 1.05, -rx * 0.42, -ry * 0.86);
-    ctx.bezierCurveTo(-rx * 0.88, -ry * 0.65, -rx * 1.02, -ry * 0.25, -rx, 0);
-    ctx.bezierCurveTo(-rx * 1.02, ry * 0.25, -rx * 0.88, ry * 0.65, -rx * 0.42, ry * 0.86);
-    ctx.bezierCurveTo(rx * 0.15, ry * 1.05, rx * 0.95, ry * 0.85, rx, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Placas dorsais (apenas em adultos/senescentes com health ou aggression altos)
-    if (armored) {
-      const plateCount = (health > 0.72 || aggression > 0.72) ? 4 : 3;
-      const plateW = rx * 0.18;
-      const plateH = ry * (0.42 + Math.max(health, aggression) * 0.18);
-      ctx.fillStyle = plateColor;
-      for (let p = 0; p < plateCount; p++) {
-        const px = -rx * 0.48 + p * (rx * 0.26);
-        ctx.beginPath();
-        ctx.moveTo(px + plateW, 0);
-        ctx.lineTo(px - plateW * 0.4, -plateH);
-        ctx.lineTo(px - plateW * 0.9, 0);
-        ctx.lineTo(px - plateW * 0.4, plateH);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
-
-    // Indicação térmica sutil no dorso quando adaptado a extremos (sem poluir)
-    if (showOrnaments && Math.abs(thermal) > 0.35) {
-      ctx.strokeStyle = thermal > 0 ? 'rgba(255, 178, 86, 0.45)' : 'rgba(145, 208, 255, 0.50)';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(-rx * 0.45, 0);
-      ctx.lineTo(rx * 0.18, 0);
-      ctx.stroke();
-    }
-
-    // ── CAMADA 3: Cabeça, Olhos e Boca conforme Dieta ──
     const eyeR = Math.max(1.3, (1.35 + perception * 1.35) * stageScale);
-
-    if (isScavenger) {
-      // Necrófago: Bico curvo + antenas sensoriais
-      const beakBaseX = rx * 0.84;
-      const beakTipX = rx * 1.30;
-      ctx.fillStyle = '#b7976b';
-      ctx.strokeStyle = '#5c462f';
-      ctx.lineWidth = 0.9;
-      ctx.beginPath();
-      ctx.moveTo(beakBaseX, -ry * 0.26);
-      ctx.quadraticCurveTo(beakTipX, -ry * 0.05, beakTipX * 1.02, ry * 0.16);
-      ctx.quadraticCurveTo(beakBaseX + baseR * 0.18, ry * 0.20, beakBaseX, ry * 0.24);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Antenas curvadas
-      ctx.strokeStyle = outlineColor;
-      ctx.lineWidth = 1.05;
-      for (let s = -1; s <= 1; s += 2) {
-        ctx.beginPath();
-        ctx.moveTo(rx * 0.62, s * ry * 0.35);
-        ctx.quadraticCurveTo(rx * 0.96, s * ry * 0.72, rx * 1.12, s * ry * 0.88);
-        ctx.stroke();
-        ctx.fillStyle = '#e3b341';
-        ctx.beginPath();
-        ctx.arc(rx * 1.12, s * ry * 0.88, Math.max(0.9, baseR * 0.09), 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Olhos oblíquos
-      this._drawEyePair(ctx, rx * 0.46, ry * 0.54, eyeR, '#f6f8fa', '#161b22');
-    } else if (isCarnivore) {
-      // Carnívoro: Mandíbula estreita + presas discretas (omitidas em juvenis)
-      ctx.fillStyle = limbColor;
-      ctx.beginPath();
-      ctx.moveTo(rx * 0.78, -ry * 0.34);
-      ctx.lineTo(rx * 1.12, -ry * 0.14);
-      ctx.lineTo(rx * 1.12, ry * 0.14);
-      ctx.lineTo(rx * 0.78, ry * 0.34);
-      ctx.closePath();
-      ctx.fill();
-
-      if (showOrnaments) {
-        const fangL = baseR * 0.24;
-        ctx.fillStyle = '#f0f6fc';
-        for (let s = -1; s <= 1; s += 2) {
-          ctx.beginPath();
-          ctx.moveTo(rx * 0.98, s * ry * 0.16);
-          ctx.lineTo(rx * 0.98 + fangL, s * ry * 0.21);
-          ctx.lineTo(rx * 0.94, s * ry * 0.27);
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
-
-      // Olhos frontais binoculares
-      this._drawEyePair(ctx, rx * 0.58, ry * 0.30, eyeR, '#fff8e6', '#161b22');
-    } else {
-      // Herbívoro: Focinho arredondado + olhos laterais
-      ctx.fillStyle = limbColor;
-      ctx.beginPath();
-      ctx.ellipse(rx * 0.88, 0, baseR * 0.24, ry * 0.42, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Narina discreta
-      ctx.fillStyle = '#161b22';
-      ctx.beginPath();
-      ctx.arc(rx * 0.98, -ry * 0.10, Math.max(0.7, baseR * 0.06), 0, Math.PI * 2);
-      ctx.arc(rx * 0.98, ry * 0.10, Math.max(0.7, baseR * 0.06), 0, Math.PI * 2);
-      ctx.fill();
-
-      // Olhos laterais (amplo campo visual)
-      this._drawEyePair(ctx, rx * 0.30, ry * 0.74, eyeR, '#ffffff', '#161b22');
-    }
+    MorphologyRenderer.drawAnimalEyes(ctx, { rx, ry, eyeR, dietProfile });
 
     ctx.restore();
   }
 
   _drawEyePair(ctx, ex, ey, eyeR, scleraColor, pupilColor) {
-    for (let s = -1; s <= 1; s += 2) {
-      const yPos = s * ey;
-      ctx.fillStyle = scleraColor;
-      ctx.beginPath();
-      ctx.arc(ex, yPos, eyeR, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = pupilColor;
-      ctx.beginPath();
-      ctx.arc(ex + eyeR * 0.28, yPos, eyeR * 0.56, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(ex + eyeR * 0.42, yPos - eyeR * 0.22, eyeR * 0.22, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    MorphologyRenderer.drawEyePair(ctx, ex, ey, eyeR, scleraColor, pupilColor);
   }
 
   _drawEnergyBar(ctx, cx, topY, w, h, anim) {
@@ -773,118 +530,34 @@ export class Renderer {
     const py = plant.y + 4;
     const wiltDrop = stress * 2.2;
 
-    // Estágio 1: Broto
     if (growth < 0.28) {
-      const sproutH = 4 + growth * 12;
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
-      ctx.beginPath();
-      ctx.ellipse(px, py, 3.8, 1.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = stemColor;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.quadraticCurveTo(px - 1, py - sproutH * 0.5, px, py - sproutH);
-      ctx.stroke();
-
-      ctx.fillStyle = leafColor;
-      ctx.beginPath();
-      ctx.ellipse(px - 2.6, py - sproutH + wiltDrop * 0.4, 2.8, 1.4, -0.45 + stress * 0.4, 0, Math.PI * 2);
-      ctx.ellipse(px + 2.6, py - sproutH + wiltDrop * 0.4, 2.8, 1.4, 0.45 - stress * 0.4, 0, Math.PI * 2);
-      ctx.fill();
+      MorphologyRenderer.drawPlantSprout(ctx, px, py, growth, leafColor, stemColor, stress, wiltDrop);
       return;
     }
 
-    // Estágio 2+: Caule + Copa escalando com height e growth
     const sizeMod = 0.42 + growth * 0.62;
     const stemH = (5.5 + height * 13.0) * sizeMod;
     const stemW = 1.2 + height * 2.1;
     const canopyR = (4.0 + height * 6.0) * sizeMod;
-    const topY = py - stemH;
 
-    // Sombra na base
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-    ctx.beginPath();
-    ctx.ellipse(px, py + 0.5, canopyR * 0.85, canopyR * 0.35, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Caule
-    ctx.fillStyle = stemColor;
-    ctx.beginPath();
-    ctx.moveTo(px - stemW, py);
-    ctx.lineTo(px - stemW * 0.55, topY);
-    ctx.lineTo(px + stemW * 0.55, topY);
-    ctx.lineTo(px + stemW, py);
-    ctx.closePath();
-    ctx.fill();
-
-    // Espinhos defensivos quando defense > 0.35
-    if (defense > 0.35) {
-      const thornCount = Math.min(5, Math.round(1 + defense * 4));
-      const thornLen = 2.0 + defense * 3.5;
-      ctx.strokeStyle = '#c94c4c';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      for (let t = 1; t <= thornCount; t++) {
-        const ty = py - stemH * (t / (thornCount + 1));
-        const side = (t & 1) ? 1 : -1;
-        ctx.moveTo(px + side * stemW * 0.6, ty);
-        ctx.lineTo(px + side * (stemW * 0.6 + thornLen), ty - 1.5);
-      }
-      ctx.stroke();
-    }
-    // Copa foliar (lóbulos orgânicos)
-    ctx.fillStyle = leafColor;
-    ctx.beginPath();
-    ctx.arc(px - canopyR * 0.48, topY + wiltDrop * 0.5, canopyR * 0.68, 0, Math.PI * 2);
-    ctx.arc(px + canopyR * 0.48, topY + wiltDrop * 0.5, canopyR * 0.68, 0, Math.PI * 2);
-    ctx.arc(px, topY - canopyR * 0.25 + wiltDrop * 0.3, canopyR * 0.78, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Realce na copa
-    ctx.fillStyle = highlightLeaf;
-    ctx.beginPath();
-    ctx.arc(px - canopyR * 0.12, topY - canopyR * 0.28 + wiltDrop * 0.3, canopyR * 0.42, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Indicação visual sutil de estresse hídrico/nutricional na folha
-    if (stress > 0.25) {
-      ctx.fillStyle = 'rgba(218, 178, 62, 0.72)';
-      ctx.beginPath();
-      ctx.ellipse(px + canopyR * 0.54, topY + wiltDrop * 0.7, canopyR * 0.26, canopyR * 0.14, 0.55, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Frutos coloridos apenas quando hasFruit === true
-    if (plant.hasFruit === true) {
-      const fruitHue = (baseHue + 150) % 360;
-      const fruitR = 1.45 + fruitAttr * 1.25;
-      const fruitCount = Math.min(4, Math.max(2, Math.round(1.5 + fruitAttr * 2.5)));
-
-      ctx.fillStyle = `hsl(${fruitHue}, 88%, 58%)`;
-      ctx.beginPath();
-      for (let f = 0; f < fruitCount; f++) {
-        const angle = (f / fruitCount) * Math.PI * 2 + 0.4;
-        const fx = px + Math.cos(angle) * canopyR * 0.58;
-        const fy = (topY - canopyR * 0.08) + Math.sin(angle) * canopyR * 0.48 + wiltDrop * 0.3;
-        ctx.moveTo(fx + fruitR, fy);
-        ctx.arc(fx, fy, fruitR, 0, Math.PI * 2);
-      }
-      ctx.fill();
-
-      // Brilho especular discreto nos frutos
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
-      ctx.beginPath();
-      for (let f = 0; f < fruitCount; f++) {
-        const angle = (f / fruitCount) * Math.PI * 2 + 0.4;
-        const fx = px + Math.cos(angle) * canopyR * 0.58 - fruitR * 0.25;
-        const fy = (topY - canopyR * 0.08) + Math.sin(angle) * canopyR * 0.48 + wiltDrop * 0.3 - fruitR * 0.25;
-        ctx.moveTo(fx + 0.65, fy);
-        ctx.arc(fx, fy, 0.65, 0, Math.PI * 2);
-      }
-      ctx.fill();
-    }
+    MorphologyRenderer.drawPlantStructure(ctx, {
+      px,
+      py,
+      baseHue,
+      height,
+      defense,
+      fruitAttr,
+      stemH,
+      stemW,
+      canopyR,
+      s: 1,
+      leafColor,
+      highlightLeaf,
+      stemColor,
+      stress,
+      wiltDrop,
+      showFruit: plant.hasFruit === true
+    });
   }
 
   _getSpeciesColor(engine, speciesName, fallback) {

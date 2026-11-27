@@ -4,47 +4,12 @@
 
 import { SEASONS } from '../core/constants.js';
 
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function getThermalCompatibilityInfo(organismThermal, ambientTemp) {
-  const ideal = organismThermal ?? 0.0;
-  const diff = Math.abs(ideal - ambientTemp);
-  const idealDeg = Math.round(18 + ideal * 16);
-  const envDeg = Math.round(18 + ambientTemp * 16);
-
-  if (diff <= 0.25) {
-    return {
-      label: '✅ Ótima',
-      color: '#3fb950',
-      detail: `Ideal ${idealDeg}°C / Local ${envDeg}°C`
-    };
-  }
-  if (diff <= 0.45) {
-    return {
-      label: '🟡 Tolerável',
-      color: '#e3b341',
-      detail: `Ideal ${idealDeg}°C / Local ${envDeg}°C`
-    };
-  }
-  const isHot = ambientTemp > ideal;
-  return {
-    label: isHot ? '🔥 Estresse por Calor' : '❄️ Estresse por Frio',
-    color: isHot ? '#f78166' : '#79c0ff',
-    detail: `Ideal ${idealDeg}°C / Local ${envDeg}°C`
-  };
-}
-
 export class UIController {
   static _toastTimer = null;
   static _sideConsoleLastTick = -1;
   static _sideConsoleKillsLast = 0;
   static _mapViewMode = 'biomes';
+  static speciesAlertsEnabled = (typeof localStorage !== 'undefined' ? localStorage.getItem('evo_species_alerts') !== 'false' : true);
 
   static init() {
     UIController.bindEngineUI(typeof window !== 'undefined' ? window.engine : undefined);
@@ -52,7 +17,70 @@ export class UIController {
     if (selectEl) {
       selectEl.value = UIController._mapViewMode;
     }
+    UIController.updateSpeciesAlertsButtonUI();
     UIController._updateMapLegendUI(UIController._mapViewMode, typeof window !== 'undefined' ? window.engine : undefined);
+  }
+
+  static toggleSpeciesAlerts() {
+    UIController.speciesAlertsEnabled = !UIController.speciesAlertsEnabled;
+    try {
+      localStorage.setItem('evo_species_alerts', UIController.speciesAlertsEnabled ? 'true' : 'false');
+    } catch {}
+    UIController.updateSpeciesAlertsButtonUI();
+    UIController.toast(UIController.speciesAlertsEnabled
+      ? '🔔 Alertas visuais de nova espécie ativados.'
+      : '🔕 Alertas visuais de nova espécie silenciados (registrados apenas no Console).');
+  }
+
+  static updateSpeciesAlertsButtonUI() {
+    const btn = document.getElementById('btn-toggle-species-alerts');
+    if (!btn) return;
+    btn.innerHTML = UIController.speciesAlertsEnabled ? '🔔 Avisos Espécie: Ativo' : '🔕 Avisos Espécie: Silenciado';
+    btn.classList.toggle('active', UIController.speciesAlertsEnabled);
+  }
+
+  static notifyNewSpecies(msg, duration = 3200) {
+    if (UIController.speciesAlertsEnabled) {
+      UIController.toast(msg, duration);
+    } else if (typeof console !== 'undefined') {
+      console.log('[ESPECIAÇÃO]', msg);
+    }
+  }
+
+  static escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  static getThermalCompatibilityInfo(organismThermal, ambientTemp) {
+    const ideal = organismThermal ?? 0.0;
+    const diff = Math.abs(ideal - ambientTemp);
+    const idealDeg = Math.round(18 + ideal * 16);
+    const envDeg = Math.round(18 + ambientTemp * 16);
+
+    if (diff <= 0.25) {
+      return {
+        label: '✅ Ótima',
+        color: '#3fb950',
+        detail: `Ideal ${idealDeg}°C / Local ${envDeg}°C`
+      };
+    }
+    if (diff <= 0.45) {
+      return {
+        label: '🟡 Tolerável',
+        color: '#e3b341',
+        detail: `Ideal ${idealDeg}°C / Local ${envDeg}°C`
+      };
+    }
+    const isHot = ambientTemp > ideal;
+    return {
+      label: isHot ? '🔥 Estresse por Calor' : '❄️ Estresse por Frio',
+      color: isHot ? '#f78166' : '#79c0ff',
+      detail: `Ideal ${idealDeg}°C / Local ${envDeg}°C`
+    };
   }
 
   /**
@@ -285,12 +313,12 @@ export class UIController {
         const pct = Math.min(100, Math.round((count / totalAnimals) * 100));
         const isExtinct = (count === 0);
         const isHighlighted = (engine.highlightedSpecies === sp.name);
-        const safeName = escapeHtml(sp.name);
+        const safeName = UIController.escapeHtml(sp.name);
         const jsArg = sp.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
         html += `
           <div class="census-row ${isHighlighted ? 'active-focus' : ''}"
-               onclick="engine.toggleHighlightSpecies('${escapeHtml(jsArg)}')"
+               onclick="engine.toggleHighlightSpecies('${UIController.escapeHtml(jsArg)}')"
                title="Clique para destacar todos os exemplares de ${safeName}"
                style="cursor:pointer; padding:4px 6px; border-radius:6px; margin-bottom:3px; transition:all .15s; ${isHighlighted ? `background:rgba(255,255,255,0.12); box-shadow:0 0 0 1.5px ${sp.color};` : ''} ${isExtinct ? 'opacity:0.35;filter:grayscale(1);' : ''}">
             <span class="census-name" title="${safeName}" style="display:flex;align-items:center;gap:4px;">
@@ -315,12 +343,12 @@ export class UIController {
         const pct = Math.min(100, Math.round((count / totalPlants) * 100));
         const isExtinct = (count === 0);
         const isHighlighted = (engine.highlightedSpecies === sp.name);
-        const safeName = escapeHtml(sp.name);
+        const safeName = UIController.escapeHtml(sp.name);
         const jsArg = sp.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
         html += `
           <div class="census-row ${isHighlighted ? 'active-focus' : ''}"
-               onclick="engine.toggleHighlightSpecies('${escapeHtml(jsArg)}')"
+               onclick="engine.toggleHighlightSpecies('${UIController.escapeHtml(jsArg)}')"
                title="Clique para destacar os vegetais de ${safeName}"
                style="cursor:pointer; padding:4px 6px; border-radius:6px; margin-bottom:3px; transition:all .15s; ${isHighlighted ? `background:rgba(255,255,255,0.12); box-shadow:0 0 0 1.5px ${sp.color};` : ''} ${isExtinct ? 'opacity:0.35;filter:grayscale(1);' : ''}">
             <span class="census-name" title="${safeName}" style="display:flex;align-items:center;gap:4px;">
@@ -401,7 +429,7 @@ export class UIController {
       if (cell && typeof cell.temperature === 'number') {
         localTemp = Math.abs(cell.temperature) > 3 ? (cell.temperature - 18) / 16 : cell.temperature;
       }
-      const thermalInfo = getThermalCompatibilityInfo(g.thermal, localTemp);
+      const thermalInfo = UIController.getThermalCompatibilityInfo(g.thermal, localTemp);
 
       // Estado fisiológico/comportamental
       let healthStatus = '<span style="color:#3fb950;">Saudável</span>';
@@ -418,7 +446,7 @@ export class UIController {
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
           <span style="font-size:18px;">🦊</span>
           <div style="min-width:0;flex:1;">
-            <strong style="color:var(--text-main);font-size:13px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(data.name)}</strong>
+            <strong style="color:var(--text-main);font-size:13px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${UIController.escapeHtml(data.name)}</strong>
             <div style="font-size:11px;color:var(--text-muted);">${dietBadge} • ${cell?.biome === 'water' ? '💧 Na água' : '🌿 Em terra'}</div>
           </div>
         </div>
@@ -430,7 +458,7 @@ export class UIController {
           </div>
           <div style="display:flex;justify-content:space-between;gap:8px;">
             <span style="color:var(--text-muted);">Estado atual:</span>
-            <strong style="color:var(--accent);text-align:right;">${escapeHtml(data.stateLabel || 'Forrageando')}</strong>
+            <strong style="color:var(--accent);text-align:right;">${UIController.escapeHtml(data.stateLabel || 'Forrageando')}</strong>
           </div>
           <div style="display:flex;justify-content:space-between;gap:8px;">
             <span style="color:var(--text-muted);">Compat. térmica:</span>
@@ -483,7 +511,7 @@ export class UIController {
       if (cell && typeof cell.temperature === 'number') {
         localTemp = Math.abs(cell.temperature) > 3 ? (cell.temperature - 18) / 16 : cell.temperature;
       }
-      const thermalInfo = getThermalCompatibilityInfo(g.thermal, localTemp);
+      const thermalInfo = UIController.getThermalCompatibilityInfo(g.thermal, localTemp);
 
       const impactSunFactor = engine.impactWinterTicks > 0 ? 0.35 : 1.0;
       const sunlightMod = engine.equilibriumSettings?.sunlightMultiplier ?? 1.0;
@@ -546,8 +574,8 @@ export class UIController {
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
           <span style="font-size:18px;">🌿</span>
           <div style="min-width:0;flex:1;">
-            <strong style="color:var(--text-main);font-size:13px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(data.name)}</strong>
-            <div style="font-size:11px;color:var(--text-muted);">Solo: ${escapeHtml(cell?.biome || 'desconhecido')}</div>
+            <strong style="color:var(--text-main);font-size:13px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${UIController.escapeHtml(data.name)}</strong>
+            <div style="font-size:11px;color:var(--text-muted);">Solo: ${UIController.escapeHtml(cell?.biome || 'desconhecido')}</div>
           </div>
         </div>
 
@@ -567,7 +595,7 @@ export class UIController {
           <div style="font-size:10px;color:var(--text-dim);text-align:right;">${thermalInfo.detail}</div>
           <div style="margin-top:3px;padding-top:5px;border-top:1px solid rgba(255,255,255,0.06);display:flex;justify-content:space-between;align-items:center;">
             <span style="color:var(--text-muted);">Lei de Liebig:</span>
-            <strong style="color:${limitingColor};">Limitado por: ${escapeHtml(limitingFactor)}</strong>
+            <strong style="color:${limitingColor};">Limitado por: ${UIController.escapeHtml(limitingFactor)}</strong>
           </div>
           <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;font-size:10px;color:var(--text-dim);text-align:center;margin-top:2px;">
             <div>N: <strong style="color:var(--text-main);">${Math.round(nitrogenFactor * 100)}%</strong></div>
@@ -637,13 +665,13 @@ export class UIController {
 
 // Vinculação automática de UI para handlers inline e inicialização SOLID
 if (typeof window !== 'undefined') {
-  if (typeof window !== 'undefined') {
   window.setMapViewMode = UIController.setMapViewMode.bind(UIController);
   window.showPage = UIController.showPage.bind(UIController);
   window.toast = UIController.toast.bind(UIController);
+  window.notifyNewSpecies = UIController.notifyNewSpecies.bind(UIController);
+  window.toggleSpeciesAlerts = UIController.toggleSpeciesAlerts.bind(UIController);
   window.switchSidePanel = UIController.switchSidePanel.bind(UIController);
   window.updateSideConsole = UIController.updateSideConsole.bind(UIController);
-}
 }
 if (typeof document !== 'undefined') {
   if (document.readyState === 'loading') {

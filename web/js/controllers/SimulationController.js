@@ -5,6 +5,8 @@
 import { UIController } from './UIController.js';
 
 export class SimulationController {
+  static mapViewportLocked = (typeof localStorage !== 'undefined' ? localStorage.getItem('evo_map_viewport_lock') !== 'false' : true);
+
   // Câmera interativa com Zoom e Pan
   static camera = {
     zoom: 1.0,
@@ -88,6 +90,9 @@ export class SimulationController {
     const container = document.querySelector('.sim-canvas-area');
     const simCanvas = document.getElementById('sim-canvas');
     if (!container || !simCanvas) return;
+
+    // injeta estado inicial de travamento da tela de simulação
+    SimulationController.updateMapViewportLockUI();
 
     // Zoom pela roda do mouse
     container.addEventListener('wheel', (e) => {
@@ -181,6 +186,34 @@ export class SimulationController {
         UIController.updateSideConsole();
       };
       engine._sideConsoleHooked = true;
+    }
+
+    SimulationController.updateMapViewportLockUI();
+  }
+
+  static toggleMapViewportLock() {
+    SimulationController.mapViewportLocked = !SimulationController.mapViewportLocked;
+    try {
+      localStorage.setItem('evo_map_viewport_lock', SimulationController.mapViewportLocked ? 'true' : 'false');
+    } catch {}
+    SimulationController.updateMapViewportLockUI();
+    UIController.toast(SimulationController.mapViewportLocked
+      ? '📌 Mapa travado na tela (novas espécies rolam dentro do Censo sem empurrar o mapa).'
+      : '🔓 Travamento do mapa desativado (rolagem livre da página).');
+  }
+
+  static updateMapViewportLockUI() {
+    const page = document.getElementById('page-simulation');
+    const btn = document.getElementById('btn-toggle-map-lock');
+    if (page) {
+      page.classList.toggle('map-locked', SimulationController.mapViewportLocked);
+    }
+    if (btn) {
+      btn.innerHTML = SimulationController.mapViewportLocked ? '📌 Fixar Mapa: Ativo' : '🔓 Fixar Mapa: Livre';
+      btn.classList.toggle('active', SimulationController.mapViewportLocked);
+    }
+    if (SimulationController.mapViewportLocked) {
+      setTimeout(() => SimulationController.camera.fitToScreen(), 20);
     }
   }
 

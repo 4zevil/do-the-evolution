@@ -217,8 +217,9 @@ export class Plant extends Organism {
             speciationThreshold: speciation.threshold
           }
         );
-        if (isNew && typeof toast === 'function') {
-          toast('🌿 Nova Linhagem Vegetal: "' + childSpeciesName + '" emergiu por seleção de ' + speciation.traitName + '!');
+        if (isNew) {
+          const fn = typeof notifyNewSpecies === 'function' ? notifyNewSpecies : (typeof toast === 'function' ? toast : null);
+          if (fn) fn('🌿 Nova Linhagem Vegetal: "' + childSpeciesName + '" emergiu por seleção de ' + speciation.traitName + '!');
         }
       }
 

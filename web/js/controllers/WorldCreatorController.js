@@ -5,6 +5,7 @@
 import { UIController } from './UIController.js';
 import { AnimalCreatorController } from './AnimalCreatorController.js';
 import { PlantCreatorController } from './PlantCreatorController.js';
+import { PreviewRenderer } from '../renderer.js';
 
 export const WORLD_BIOMES = [
   { id: 'random',  name: 'Aleatório',     desc: 'Biomas misturados organicamente por ruído fractal' },
@@ -107,10 +108,11 @@ export class WorldCreatorController {
         const imgEl = document.querySelector(`#species-card-${type}-${sp.id} .species-card-thumb img`);
         if (imgEl && sp.thumbnail) imgEl.src = sp.thumbnail;
       };
-      if (type === 'animal' && typeof window.drawCreature === 'function') {
-        window.drawCreature(ctx, sp.genes, 22, 22, 0.38, sp.customImages || {}, onLoaded);
-      } else if (typeof window.drawPlant === 'function') {
-        window.drawPlant(ctx, sp.genes, 22, 28, 0.36, sp.customImages || {}, onLoaded);
+      const preview = PreviewRenderer.getShared();
+      if (type === 'animal') {
+        preview.drawCreature(ctx, sp.genes, 22, 22, 0.38, sp.customImages || {}, onLoaded);
+      } else {
+        preview.drawPlant(ctx, sp.genes, 22, 28, 0.36, sp.customImages || {}, onLoaded);
       }
       sp.thumbnail = offscreen.toDataURL();
       sp._thumbFresh = true;
@@ -140,9 +142,7 @@ export class WorldCreatorController {
       grid.appendChild(card);
 
       const canvas = card.querySelector('canvas');
-      if (typeof window.drawWorldPreview === 'function') {
-        window.drawWorldPreview(canvas.getContext('2d'), wb.id, 220, 140);
-      }
+      PreviewRenderer.getShared().drawWorldPreview(canvas.getContext('2d'), wb.id, 220, 140);
     });
 
     ['world-size', 'world-season-length'].forEach(id => {

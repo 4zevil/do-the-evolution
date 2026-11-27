@@ -32,12 +32,25 @@ public class SimulationEngine {
         public final double founderSpeedOrRoot;
         public final double founderMeatOrDefense;
         public final double founderThermal;
+        public final double founderSociability;
+        public final double founderParentalCare;
 
         public SpeciesInfo(String speciesId, String name, String type, String color,
                            String ancestorId, String rootName, String divergentTrait,
                            int originGeneration, int originTick,
                            double founderSizeOrHeight, double founderSpeedOrRoot,
                            double founderMeatOrDefense, double founderThermal) {
+            this(speciesId, name, type, color, ancestorId, rootName, divergentTrait,
+                 originGeneration, originTick, founderSizeOrHeight, founderSpeedOrRoot,
+                 founderMeatOrDefense, founderThermal, 0.40, 0.35);
+        }
+
+        public SpeciesInfo(String speciesId, String name, String type, String color,
+                           String ancestorId, String rootName, String divergentTrait,
+                           int originGeneration, int originTick,
+                           double founderSizeOrHeight, double founderSpeedOrRoot,
+                           double founderMeatOrDefense, double founderThermal,
+                           double founderSociability, double founderParentalCare) {
             this.speciesId = speciesId;
             this.name = name;
             this.type = type;
@@ -51,6 +64,8 @@ public class SimulationEngine {
             this.founderSpeedOrRoot = founderSpeedOrRoot;
             this.founderMeatOrDefense = founderMeatOrDefense;
             this.founderThermal = founderThermal;
+            this.founderSociability = founderSociability;
+            this.founderParentalCare = founderParentalCare;
         }
     }
 
@@ -560,9 +575,9 @@ public class SimulationEngine {
                         if (bestPrey.getEnergy() <= 0.0) {
                             bestPrey.setAlive(false);
                             deadAnimals.add(bestPrey);
-                            double totalMeat = 35.0 + bestPrey.getSize() * 45.0;
-                            animal.gainEnergy(totalMeat * 0.65);
-                            bestPrey.setCarcassEnergy(totalMeat * 0.35);
+                            double totalMeat = 42.0 + bestPrey.getSize() * 52.0;
+                            animal.gainEnergy(totalMeat * 0.72);
+                            bestPrey.setCarcassEnergy(totalMeat * 0.28);
                             animal.setStateLabel("Abateu Presa!");
                             return;
                         } else {
@@ -575,7 +590,10 @@ public class SimulationEngine {
             }
 
             // C. Herbivoria
-            if (Double.isNaN(targetX) && animal.getPlant() > 0.15 && !plants.isEmpty()) {
+            double plantDiet = animal.getPlant();
+            boolean isTrueCarnivore = animal.getCarnivore() > 0.45;
+            double plantHungerThreshold = isTrueCarnivore ? animal.getMaxEnergy() * 0.20 : 85.0;
+            if (Double.isNaN(targetX) && plantDiet > 0.15 && animal.getEnergy() < plantHungerThreshold && !plants.isEmpty()) {
                 Plant bestPlant = null;
                 double minPlDist = viewDist;
                 for (Plant p : plants) {
@@ -608,7 +626,8 @@ public class SimulationEngine {
 
                         boolean hadFruit = bestPlant.hasFruit();
                         double calories = (Math.max(0.06, bite) / 0.20) * (hadFruit ? 26.0 : 18.0);
-                        animal.gainEnergy(calories * 0.85 * Math.max(0.35, animal.getPlant()));
+                        double plantAffinityScale = isTrueCarnivore ? 0.22 : Math.min(1.0, Math.max(0.25, plantDiet / 0.55));
+                        animal.gainEnergy(calories * 0.85 * plantAffinityScale);
 
                         if (hadFruit && Math.random() < Math.max(0.15, bestPlant.getFruitAttraction())) {
                             animal.setCarriedSeed(new Animal.CarriedSeed(
@@ -638,29 +657,33 @@ public class SimulationEngine {
             }
         }
 
-        // 2. Reprodução Sexuada (exclusiva de indivíduos no estágio ADULT)
-        double reproThreshold = isCarnivore ? 78.0 : 62.0;
-        if (animal.canReproduce() && animal.getEnergy() > reproThreshold && Double.isNaN(targetX)) {
-            int totalCarn = 0;
-            int totalHerb = 0;
+        // 2. Reprodução Sexuada natural (energia excedente, estação reprodutiva, densidade local e senescência)
+        double reproThreshold = animal.getMaxEnergy() * (isCarnivore ? 0.54 : 0.62);
+        if (animal.canReproduce() && animal.getEnergy() > reproThreshold && (Double.isNaN(targetX) || animal.getEnergy() >= animal.getMaxEnergy() * 0.56)) {
+            int localConspecifics = 0;
+            double crowdingRadius = Math.max(60.0, viewDist * 0.85);
             for (Animal other : animals) {
-                if (!other.isAlive()) continue;
-                if (other.getCarnivore() > 0.45) totalCarn++;
-                else totalHerb++;
+                if (other != animal && other.isAlive() && other.getSpeciesName().equals(animal.getSpeciesName())) {
+                    if (animal.distanceTo(other) < crowdingRadius) {
+                        localConspecifics++;
+                    }
+                }
             }
+            double localDensityFactor = 1.0 / (1.0 + Math.max(0, localConspecifics - 4) * 0.14);
+            double seasonMult = animal.getSeasonReproductionMultiplier(currentSeason);
+            double energyRatio = animal.getEnergy() / Math.max(1.0, animal.getMaxEnergy());
+            double energyDrive = Math.max(0.05, (energyRatio - 0.45) * 1.8);
+            double fertility = animal.getFertilityFactor();
+            double reproductionChance = Math.min(0.95, energyDrive * seasonMult * localDensityFactor * fertility);
 
-            boolean allowRepro = isCarnivore
-                ? (totalCarn < 15 && (totalCarn <= 3 || totalCarn <= totalHerb * 0.22))
-                : (totalHerb < 160);
-
-            if (allowRepro) {
-                double mateSearchRadius = isCarnivore ? Math.max(viewDist * 3.0, 500.0) : (viewDist * 1.3);
+            if (Math.random() < reproductionChance) {
+                double mateSearchRadius = isCarnivore ? Math.max(viewDist * 3.5, 600.0) : (viewDist * 1.3);
                 Animal bestMate = null;
                 double minMateDist = mateSearchRadius;
 
                 for (Animal other : animals) {
                     if (other == animal || !other.canReproduce()) continue;
-                    if (other.getEnergy() <= reproThreshold * 0.85) continue;
+                    if (other.getEnergy() <= other.getMaxEnergy() * 0.50) continue;
                     if (other.getSpeciesName().equals(animal.getSpeciesName())) {
                         double d = animal.distanceTo(other);
                         if (d < minMateDist) {
@@ -680,30 +703,68 @@ public class SimulationEngine {
                     if (minMateDist < 18.0) {
                         animal.setVx(animal.getVx() * 0.1);
                         animal.setVy(animal.getVy() * 0.1);
-                        double mateCost = isCarnivore ? 24.0 : 16.0;
+                        double mateCost = isCarnivore ? 20.0 : 18.0;
                         animal.consumeEnergy(mateCost);
                         bestMate.consumeEnergy(mateCost);
 
-                        int cooldown = isCarnivore ? 150 : 85;
+                        int cooldown = isCarnivore ? 100 : 85;
                         animal.setMateCooldown(cooldown);
                         bestMate.setMateCooldown(cooldown);
+
+                        double pairFertility = (animal.getFertilityFactor() + bestMate.getFertilityFactor()) * 0.5;
+                        if (pairFertility < 1.0 && Math.random() > pairFertility) {
+                            animal.setStateLabel("Acasalamento Infértil");
+                            return;
+                        }
 
                         Animal.OffspringGenome childGenome = recombineAndMutate(animal, bestMate);
                         String childSpeciesName = animal.getSpeciesName();
                         String childSpeciesId = animal.getSpeciesId();
 
                         SpeciesInfo founder = speciesById.get(childSpeciesId);
-                        if (founder != null && Math.abs(childGenome.size - founder.founderSizeOrHeight) >= 0.28) {
-                            String suffix = childGenome.size > founder.founderSizeOrHeight ? "Gigante" : "Pigmeu";
-                            childSpeciesName = founder.rootName + " " + suffix;
-                            childSpeciesId = registerOrGetSpecies(
-                                childSpeciesName, "animal", childSpeciesId, founder.rootName,
-                                "Porte " + suffix, childGenome.size, childGenome.speed,
-                                childGenome.carnivore, childGenome.thermal
-                            );
+                        if (founder != null) {
+                            if (Math.abs(childGenome.size - founder.founderSizeOrHeight) >= 0.28) {
+                                String suffix = childGenome.size > founder.founderSizeOrHeight ? "Gigante" : "Pigmeu";
+                                childSpeciesName = founder.rootName + " " + suffix;
+                                childSpeciesId = registerOrGetSpecies(
+                                    childSpeciesName, "animal", childSpeciesId, founder.rootName,
+                                    "Porte " + suffix, childGenome.size, childGenome.speed,
+                                    childGenome.carnivore, childGenome.thermal,
+                                    childGenome.sociability, childGenome.parentalCare
+                                );
+                            } else if (Math.abs(childGenome.sociability - founder.founderSociability) >= 0.30) {
+                                String suffix = childGenome.sociability > founder.founderSociability ? "Gregário" : "Solitário";
+                                childSpeciesName = founder.rootName + " " + suffix;
+                                childSpeciesId = registerOrGetSpecies(
+                                    childSpeciesName, "animal", childSpeciesId, founder.rootName,
+                                    "Sociabilidade " + suffix, childGenome.size, childGenome.speed,
+                                    childGenome.carnivore, childGenome.thermal,
+                                    childGenome.sociability, childGenome.parentalCare
+                                );
+                            } else if (Math.abs(childGenome.parentalCare - founder.founderParentalCare) >= 0.30) {
+                                String suffix = childGenome.parentalCare > founder.founderParentalCare ? "Protetor" : "Independente";
+                                childSpeciesName = founder.rootName + " " + suffix;
+                                childSpeciesId = registerOrGetSpecies(
+                                    childSpeciesName, "animal", childSpeciesId, founder.rootName,
+                                    "Cuidado Parental " + suffix, childGenome.size, childGenome.speed,
+                                    childGenome.carnivore, childGenome.thermal,
+                                    childGenome.sociability, childGenome.parentalCare
+                                );
+                            }
                         }
 
-                        int clutch = (!isCarnivore && totalHerb < 60 && Math.random() < 0.6) ? 2 : 1;
+                        double avgOffspring = (animal.getOffspringCount() + bestMate.getOffspringCount()) * 0.5;
+                        int clutch;
+                        if (isCarnivore) {
+                            clutch = (avgOffspring > 0.55 && Math.random() < 0.65) ? 2 : 1;
+                        } else {
+                            clutch = avgOffspring > 0.72 ? (Math.random() < 0.5 ? 3 : 2)
+                                : (avgOffspring > 0.45 && Math.random() < 0.65 ? 2 : 1);
+                        }
+                        if (animal.getLifeStage() == Animal.LifeStage.ELDER && pairFertility < 0.6) {
+                            clutch = 1;
+                        }
+
                         int gestTicks = (int) Math.max(15, Math.round(28 + ((animal.getGestation() + bestMate.getGestation()) / 2.0) * 35.0));
                         animal.startPregnancy(childGenome, childSpeciesName, childSpeciesId, clutch, gestTicks);
                         animal.setStateLabel("Iniciou Gestação");
@@ -711,6 +772,19 @@ public class SimulationEngine {
                     }
                 }
             }
+        }
+
+        // 2.5 Cuidado Parental (Pais alimentam/protegem filhotes; filhotes seguem pais)
+        double[] careTarget = applyParentalCareBehavior(animal, viewDist, maxSpeed, !Double.isNaN(targetX));
+        if (careTarget != null) {
+            targetX = careTarget[0];
+            targetY = careTarget[1];
+            desiredSpeed = careTarget[2];
+        }
+
+        // 2.6 Sociabilidade (Coesão em bando vs comportamento solitário)
+        if (Double.isNaN(targetX)) {
+            applySociabilityBehavior(animal, viewDist, desiredSpeed);
         }
 
         // 3. Movimento direcionado ou exploração aleatória
@@ -736,6 +810,9 @@ public class SimulationEngine {
         double health = mutateGene((a.getHealth() + b.getHealth()) / 2.0, 0.06 * m, 0.05, 1.0);
         double aquatic = mutateGene((a.getAquatic() + b.getAquatic()) / 2.0, 0.06 * m, 0.0, 1.0);
         double thermal = mutateGene((a.getThermal() + b.getThermal()) / 2.0, 0.05 * m, -1.0, 1.0);
+        double sociability = mutateGene((a.getSociability() + b.getSociability()) / 2.0, 0.06 * m, 0.0, 1.0);
+        double parentalCare = mutateGene((a.getParentalCare() + b.getParentalCare()) / 2.0, 0.06 * m, 0.0, 1.0);
+        double breedingSeason = mutateGene((a.getBreedingSeason() + b.getBreedingSeason()) / 2.0, 0.06 * m, 0.0, 1.0);
 
         double avgHue = averageHue(a.getColorHue(), b.getColorHue());
         double colorHue = ((avgHue + (Math.random() * 20.0 - 10.0) * m) % 360.0 + 360.0) % 360.0;
@@ -758,8 +835,110 @@ public class SimulationEngine {
             health,
             aquatic,
             thermal,
-            colorHue
+            colorHue,
+            sociability,
+            parentalCare,
+            breedingSeason
         );
+    }
+
+    private double[] applyParentalCareBehavior(Animal animal, double viewDist, double maxSpeed, boolean hasPriorityTarget) {
+        double care = animal.getParentalCare();
+        if (care < 0.40) return null;
+
+        if (animal.getLifeStage() != Animal.LifeStage.JUVENILE) {
+            Animal needyOffspring = null;
+            double minOffDist = viewDist * 1.5;
+            for (Animal other : animals) {
+                if (other.isAlive() && animal.getId().equals(other.getParentId()) && other.getLifeStage() == Animal.LifeStage.JUVENILE) {
+                    double d = animal.distanceTo(other);
+                    if (d < minOffDist) {
+                        minOffDist = d;
+                        needyOffspring = other;
+                    }
+                }
+            }
+            if (needyOffspring == null) return null;
+
+            if (minOffDist < 32.0 && needyOffspring.getEnergy() < needyOffspring.getMaxEnergy() * 0.65
+                    && animal.getEnergy() > animal.getMaxEnergy() * 0.50) {
+                double transfer = Math.min(0.65 * care, (animal.getEnergy() - animal.getMaxEnergy() * 0.45) * 0.15);
+                if (transfer > 0.05) {
+                    needyOffspring.gainEnergy(transfer);
+                    animal.consumeEnergy(transfer * 0.85);
+                    animal.setStateLabel("Alimentando Filhote");
+                }
+            }
+            if (!hasPriorityTarget && minOffDist > 28.0) {
+                animal.setStateLabel("Protegendo Filhote");
+                return new double[] { needyOffspring.getX(), needyOffspring.getY(), maxSpeed * 0.52 };
+            }
+            return null;
+        }
+
+        if (animal.getParentId() != null && !hasPriorityTarget) {
+            for (Animal parent : animals) {
+                if (parent.isAlive() && animal.getParentId().equals(parent.getId()) && parent.getParentalCare() >= 0.40) {
+                    double d = animal.distanceTo(parent);
+                    if (d > 24.0 && d < viewDist * 1.5) {
+                        animal.setStateLabel("Seguindo os Pais");
+                        return new double[] { parent.getX(), parent.getY(), maxSpeed * 0.52 };
+                    }
+                    break;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void applySociabilityBehavior(Animal animal, double viewDist, double desiredSpeed) {
+        double sociability = animal.getSociability();
+        double groupX = 0.0, groupY = 0.0, groupVx = 0.0, groupVy = 0.0;
+        double sepX = 0.0, sepY = 0.0;
+        int groupCount = 0;
+        double flockRadius = viewDist * 1.15;
+
+        for (Animal other : animals) {
+            if (other == animal || !other.isAlive() || !other.getSpeciesName().equals(animal.getSpeciesName())) continue;
+            double dx = other.getX() - animal.getX();
+            double dy = other.getY() - animal.getY();
+            double d = Math.hypot(dx, dy);
+            if (d > 0.0 && d < flockRadius) {
+                groupX += other.getX();
+                groupY += other.getY();
+                groupVx += other.getVx();
+                groupVy += other.getVy();
+                groupCount++;
+                if (d < 18.0) {
+                    sepX -= dx / d;
+                    sepY -= dy / d;
+                }
+            }
+        }
+
+        if (groupCount == 0) return;
+
+        double cx = groupX / groupCount;
+        double cy = groupY / groupCount;
+        double distToCenter = Math.hypot(cx - animal.getX(), cy - animal.getY());
+
+        if (sociability >= 0.45) {
+            if (distToCenter > 26.0) {
+                double cohWeight = (sociability - 0.35) * 0.55;
+                double cohAngle = Math.atan2(cy - animal.getY(), cx - animal.getX());
+                animal.setVx(animal.getVx() + Math.cos(cohAngle) * desiredSpeed * cohWeight * 0.25);
+                animal.setVy(animal.getVy() + Math.sin(cohAngle) * desiredSpeed * cohWeight * 0.25);
+                if ("Forrageando".equals(animal.getStateLabel())) {
+                    animal.setStateLabel("Em Bando");
+                }
+            }
+            animal.setVx(animal.getVx() + ((groupVx / groupCount) * 0.08 + sepX * 0.15) * sociability);
+            animal.setVy(animal.getVy() + ((groupVy / groupCount) * 0.08 + sepY * 0.15) * sociability);
+        } else if (sociability < 0.25 && distToCenter < 42.0) {
+            double awayAngle = Math.atan2(animal.getY() - cy, animal.getX() - cx);
+            animal.setVx(animal.getVx() + Math.cos(awayAngle) * desiredSpeed * 0.25);
+            animal.setVy(animal.getVy() + Math.sin(awayAngle) * desiredSpeed * 0.25);
+        }
     }
 
     private void spawnOffspring(Animal mother, List<Animal> newborns) {
@@ -786,8 +965,10 @@ public class SimulationEngine {
                 bx, by,
                 g.size, g.carnivore, g.plant, g.speed, g.perception,
                 g.gestation, g.offspringCount, g.aggression, g.health,
-                g.aquatic, g.thermal, g.colorHue
+                g.aquatic, g.thermal, g.colorHue,
+                g.sociability, g.parentalCare, g.breedingSeason
             );
+            baby.setParentId(mother.getId());
             baby.setEnergy(g.carnivore > 0.45 ? 58.0 : 42.0);
             baby.setMateCooldown(60);
             baby.setState("foraging");
@@ -1041,6 +1222,15 @@ public class SimulationEngine {
                                        String divergentTrait, double founderSizeOrHeight,
                                        double founderSpeedOrRoot, double founderMeatOrDefense,
                                        double founderThermal) {
+        return registerOrGetSpecies(name, type, ancestorId, rootName, divergentTrait,
+            founderSizeOrHeight, founderSpeedOrRoot, founderMeatOrDefense, founderThermal, 0.40, 0.35);
+    }
+
+    public String registerOrGetSpecies(String name, String type, String ancestorId, String rootName,
+                                       String divergentTrait, double founderSizeOrHeight,
+                                       double founderSpeedOrRoot, double founderMeatOrDefense,
+                                       double founderThermal, double founderSociability,
+                                       double founderParentalCare) {
         String existing = speciesNameToId.get(name);
         if (existing != null) return existing;
 
@@ -1056,7 +1246,8 @@ public class SimulationEngine {
             finalId, name, type, color, ancestorId,
             rootName != null ? rootName : name,
             divergentTrait, generation, totalTicks,
-            founderSizeOrHeight, founderSpeedOrRoot, founderMeatOrDefense, founderThermal
+            founderSizeOrHeight, founderSpeedOrRoot, founderMeatOrDefense, founderThermal,
+            founderSociability, founderParentalCare
         );
         speciesById.put(finalId, info);
         speciesNameToId.put(name, finalId);
@@ -1071,7 +1262,8 @@ public class SimulationEngine {
         a.setY(clamp(a.getY(), 12.0, maxY));
         String spId = registerOrGetSpecies(
             a.getSpeciesName(), "animal", null, a.getSpeciesName(), null,
-            a.getSize(), a.getSpeed(), a.getCarnivore(), a.getThermal()
+            a.getSize(), a.getSpeed(), a.getCarnivore(), a.getThermal(),
+            a.getSociability(), a.getParentalCare()
         );
         a.setSpeciesId(spId);
         int ar = clampInt((int) (a.getY() / CELL_SIZE), 0, rows - 1);

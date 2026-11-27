@@ -3,6 +3,7 @@
 // ====================================================
 
 import { UIController } from './UIController.js';
+import { PreviewRenderer } from '../renderer.js';
 
 export const DEFAULT_ANIMAL_GENES = {
   size: 0.5,
@@ -179,11 +180,15 @@ export class AnimalCreatorController {
 
     const diet = AnimalCreatorController.currentGenes.diet || { meat: 0.3, plant: 0.6, carcass: 0.1 };
 
-    if (typeof window.drawCreature === 'function') {
-      window.drawCreature(ctx, AnimalCreatorController.currentGenes, W / 2, H / 2, 1.45, AnimalCreatorController.currentImages, () => {
-        AnimalCreatorController.renderPreview();
-      });
-    }
+    PreviewRenderer.getShared().drawCreature(
+      ctx,
+      AnimalCreatorController.currentGenes,
+      W / 2,
+      H / 2,
+      1.45,
+      AnimalCreatorController.currentImages,
+      () => AnimalCreatorController.renderPreview()
+    );
 
     ctx.fillStyle = 'rgba(13, 17, 23, 0.75)';
     ctx.fillRect(0, H - 28, W, 28);
@@ -233,12 +238,10 @@ export class AnimalCreatorController {
     const mCtx = mini.getContext('2d');
     mCtx.fillStyle = '#09130c';
     mCtx.fillRect(0, 0, 80, 80);
-    if (typeof window.drawCreature === 'function') {
-      window.drawCreature(mCtx, genes, 40, 40, 0.75, customImages || {}, () => {
-        const updated = AnimalCreatorController.generateThumbnail(genes, customImages, null);
-        if (onAsyncReady) onAsyncReady(updated);
-      });
-    }
+    PreviewRenderer.getShared().drawCreature(mCtx, genes, 40, 40, 0.75, customImages || {}, () => {
+      const updated = AnimalCreatorController.generateThumbnail(genes, customImages, null);
+      if (onAsyncReady) onAsyncReady(updated);
+    });
     return mini.toDataURL('image/png');
   }
 
@@ -290,9 +293,14 @@ export class AnimalCreatorController {
     const eCtx = exp.getContext('2d');
     eCtx.fillStyle = '#09130c';
     eCtx.fillRect(0, 0, 450, 450);
-    if (typeof window.drawCreature === 'function') {
-      window.drawCreature(eCtx, AnimalCreatorController.currentGenes, 225, 225, 3.6, AnimalCreatorController.currentImages);
-    }
+    PreviewRenderer.getShared().drawCreature(
+      eCtx,
+      AnimalCreatorController.currentGenes,
+      225,
+      225,
+      3.6,
+      AnimalCreatorController.currentImages
+    );
 
     const a = document.createElement('a');
     a.href = exp.toDataURL('image/png');

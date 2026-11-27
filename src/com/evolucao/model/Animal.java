@@ -26,10 +26,19 @@ public class Animal extends Organism {
     public static final class OffspringGenome {
         public final double size, carnivore, plant, carcassDiet, speed, perception;
         public final double gestation, offspringCount, aggression, health, aquatic, thermal, colorHue;
+        public final double sociability, parentalCare, breedingSeason;
 
         public OffspringGenome(double size, double carnivore, double plant, double carcassDiet,
                                double speed, double perception, double gestation, double offspringCount,
                                double aggression, double health, double aquatic, double thermal, double colorHue) {
+            this(size, carnivore, plant, carcassDiet, speed, perception, gestation, offspringCount,
+                 aggression, health, aquatic, thermal, colorHue, 0.40, 0.35, 0.0);
+        }
+
+        public OffspringGenome(double size, double carnivore, double plant, double carcassDiet,
+                               double speed, double perception, double gestation, double offspringCount,
+                               double aggression, double health, double aquatic, double thermal, double colorHue,
+                               double sociability, double parentalCare, double breedingSeason) {
             this.size = size;
             this.carnivore = carnivore;
             this.plant = plant;
@@ -43,6 +52,9 @@ public class Animal extends Organism {
             this.aquatic = aquatic;
             this.thermal = thermal;
             this.colorHue = colorHue;
+            this.sociability = sociability;
+            this.parentalCare = parentalCare;
+            this.breedingSeason = breedingSeason;
         }
     }
 
@@ -80,10 +92,14 @@ public class Animal extends Organism {
     private double gestation;
     private double offspringCount;
     private double aggression;
+    private double sociability;
+    private double parentalCare;
+    private double breedingSeason;
     private double health;
     private double aquatic;
     private double colorHue;
     private String speciesId;
+    private String parentId;
 
     // Novos atributos biológicos (Paridade)
     private LifeStage lifeStage;
@@ -129,6 +145,16 @@ public class Animal extends Organism {
                   double size, double carnivore, double plant, double speed,
                   double perception, double gestation, double offspringCount,
                   double aggression, double health, double aquatic, double thermal, double colorHue) {
+        this(id, name, speciesName, speciesId, x, y,
+             size, carnivore, plant, speed, perception, gestation, offspringCount,
+             aggression, health, aquatic, thermal, colorHue, 0.40, 0.35, 0.0);
+    }
+
+    public Animal(String id, String name, String speciesName, String speciesId, double x, double y,
+                  double size, double carnivore, double plant, double speed,
+                  double perception, double gestation, double offspringCount,
+                  double aggression, double health, double aquatic, double thermal, double colorHue,
+                  double sociability, double parentalCare, double breedingSeason) {
         super(id, name, speciesName, x, y, 90.0, 100.0 + carnivore * 80.0, thermal);
         this.vx = (Math.random() - 0.5) * 1.5;
         this.vy = (Math.random() - 0.5) * 1.5;
@@ -143,10 +169,14 @@ public class Animal extends Organism {
         this.gestation = clamp(gestation, 0.05, 1.0);
         this.offspringCount = clamp(offspringCount, 0.05, 1.0);
         this.aggression = clamp(aggression, 0.0, 1.0);
+        this.sociability = clamp(sociability, 0.0, 1.0);
+        this.parentalCare = clamp(parentalCare, 0.0, 1.0);
+        this.breedingSeason = clamp(breedingSeason, 0.0, 1.0);
         this.health = clamp(health, 0.05, 1.0);
         this.aquatic = clamp(aquatic, 0.0, 1.0);
         this.colorHue = ((colorHue % 360.0) + 360.0) % 360.0;
         this.speciesId = (speciesId != null && !speciesId.isEmpty()) ? speciesId : deriveSpeciesId(speciesName);
+        this.parentId = null;
 
         double baseLifespan = this.carnivore > 0.45
             ? (950.0 + this.size * 300.0)
@@ -400,7 +430,33 @@ public class Animal extends Organism {
     }
 
     public boolean canReproduce() {
-        return alive && lifeStage == LifeStage.ADULT && age > 40 && mateCooldown == 0 && !isDiseased && !isPregnant;
+        return alive && lifeStage != LifeStage.JUVENILE && age > 40 && mateCooldown == 0 && !isDiseased && !isPregnant;
+    }
+
+    public double getFertilityFactor() {
+        if (lifeStage == LifeStage.JUVENILE) return 0.0;
+        if (lifeStage == LifeStage.ADULT) return 1.0;
+        double elderStart = maxLifespan * 0.75;
+        double span = Math.max(1.0, maxLifespan - elderStart);
+        double progress = clamp((age - elderStart) / span, 0.0, 1.0);
+        return Math.max(0.10, 1.0 - 0.85 * progress);
+    }
+
+    public int getPreferredBreedingSeasonIndex() {
+        if (breedingSeason <= 0.20) return -1;
+        if (breedingSeason <= 0.40) return 0;
+        if (breedingSeason <= 0.60) return 1;
+        if (breedingSeason <= 0.80) return 2;
+        return 3;
+    }
+
+    public double getSeasonReproductionMultiplier(Season currentSeason) {
+        int target = getPreferredBreedingSeasonIndex();
+        if (target == -1 || currentSeason == null) return 1.0;
+        int cur = currentSeason.ordinal();
+        if (cur == target) return 1.35;
+        int diff = Math.abs(cur - target);
+        return (diff == 1 || diff == 3) ? 0.55 : 0.22;
     }
 
     public void setAge(int age) {
@@ -422,11 +478,19 @@ public class Animal extends Organism {
     public double getGestation() { return gestation; }
     public double getOffspringCount() { return offspringCount; }
     public double getAggression() { return aggression; }
+    public double getSociability() { return sociability; }
+    public void setSociability(double sociability) { this.sociability = clamp(sociability, 0.0, 1.0); }
+    public double getParentalCare() { return parentalCare; }
+    public void setParentalCare(double parentalCare) { this.parentalCare = clamp(parentalCare, 0.0, 1.0); }
+    public double getBreedingSeason() { return breedingSeason; }
+    public void setBreedingSeason(double breedingSeason) { this.breedingSeason = clamp(breedingSeason, 0.0, 1.0); }
     public double getHealth() { return health; }
     public double getAquatic() { return aquatic; }
     public double getColorHue() { return colorHue; }
     public String getSpeciesId() { return speciesId; }
     public void setSpeciesId(String speciesId) { this.speciesId = speciesId; }
+    public String getParentId() { return parentId; }
+    public void setParentId(String parentId) { this.parentId = parentId; }
 
     public LifeStage getLifeStage() { return lifeStage; }
     public String getLifeStageKey() { return lifeStage.getKey(); }
