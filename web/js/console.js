@@ -398,6 +398,7 @@ class SystemConsoleManager {
     const cfg = engine.equilibriumSettings;
 
     const cbAutoHomeostasis = document.getElementById('setting-auto-homeostasis');
+    const cbEcoLongevity = document.getElementById('setting-eco-longevity');
     const rangeSeedBank = document.getElementById('setting-seed-bank');
     const rangeGrazing = document.getElementById('setting-grazing-resilience');
     const rangeSatiety = document.getElementById('setting-predator-satiety');
@@ -405,6 +406,7 @@ class SystemConsoleManager {
     const rangeMutation = document.getElementById('setting-mutation-multiplier');
 
     if (cbAutoHomeostasis) cbAutoHomeostasis.checked = !!cfg.autoHomeostasis;
+    if (cbEcoLongevity) cbEcoLongevity.checked = !!cfg.ecoLongevityMode;
     if (rangeSeedBank) {
       rangeSeedBank.value = Math.round((cfg.seedBankRate || 0.12) * 100);
       document.getElementById('val-seed-bank').textContent = rangeSeedBank.value + '%';
@@ -436,6 +438,25 @@ class SystemConsoleManager {
     }
   }
 
+  toggleEcoLongevityMode(enabled) {
+    if (typeof engine === 'undefined') return;
+    if (typeof engine.setEcoLongevityMode === 'function') {
+      engine.setEcoLongevityMode(enabled);
+    } else {
+      if (!engine.equilibriumSettings) engine.initEquilibriumSettings();
+      engine.equilibriumSettings.ecoLongevityMode = Boolean(enabled);
+      engine.equilibriumSettings.reproductionMultiplier = enabled ? 0.16 : 1.0;
+      engine.equilibriumSettings.lifespanMultiplier = enabled ? 2.20 : 1.0;
+      engine.equilibriumSettings.metabolismMultiplier = enabled ? 0.45 : 1.0;
+    }
+    this.syncBalanceUI();
+    if (typeof toast === 'function') {
+      toast(enabled
+        ? '🐢 Modo Econômico / Longevo ativado: menos reprodução, mais longevidade e menor consumo de CPU!'
+        : '⚙️ Modo Econômico / Longevo desativado (taxas padrão restauradas).');
+    }
+  }
+
   applyPreset(presetName) {
     if (typeof engine === 'undefined') return;
     if (!engine.equilibriumSettings) engine.initEquilibriumSettings();
@@ -450,7 +471,21 @@ class SystemConsoleManager {
         engine.equilibriumSettings.fleePerceptionFactor = 1.0;
         engine.equilibriumSettings.mutationRateMultiplier = 1.0;
         engine.equilibriumSettings.vegetativeSpreading = true;
+        if (typeof engine.setEcoLongevityMode === 'function') engine.setEcoLongevityMode(false);
         if (typeof toast === 'function') toast('🌿 Modo Equilíbrio Sustentável ativado com sucesso!');
+        break;
+
+      case 'eco-longevity':
+        // Populações enxutas e longevas: menor reprodução, maior longevidade, menor gasto energético
+        engine.equilibriumSettings.autoHomeostasis = true;
+        engine.equilibriumSettings.seedBankRate = 0.10;
+        engine.equilibriumSettings.grazingResilience = 0.85;
+        engine.equilibriumSettings.predatorSatietyThreshold = 0.70;
+        engine.equilibriumSettings.fleePerceptionFactor = 1.0;
+        engine.equilibriumSettings.mutationRateMultiplier = 1.2;
+        engine.equilibriumSettings.vegetativeSpreading = true;
+        if (typeof engine.setEcoLongevityMode === 'function') engine.setEcoLongevityMode(true);
+        if (typeof toast === 'function') toast('🐢 Modo Econômico / Longevo ativado: menos indivíduos, vida longa e economia de CPU!');
         break;
 
       case 'accelerated-evolution':
@@ -462,6 +497,7 @@ class SystemConsoleManager {
         engine.equilibriumSettings.fleePerceptionFactor = 1.2;
         engine.equilibriumSettings.mutationRateMultiplier = 2.2;
         engine.equilibriumSettings.vegetativeSpreading = true;
+        if (typeof engine.setEcoLongevityMode === 'function') engine.setEcoLongevityMode(false);
         if (typeof toast === 'function') toast('⚡ Modo Evolução Acelerada ativado: alta taxa de mutações!');
         break;
 
@@ -474,6 +510,7 @@ class SystemConsoleManager {
         engine.equilibriumSettings.fleePerceptionFactor = 0.8;
         engine.equilibriumSettings.mutationRateMultiplier = 0.8;
         engine.equilibriumSettings.vegetativeSpreading = false;
+        if (typeof engine.setEcoLongevityMode === 'function') engine.setEcoLongevityMode(false);
         if (typeof toast === 'function') toast('🦁 Modo Mundo Selvagem ativado: seleção rigorosa sem rede de proteção!');
         break;
 

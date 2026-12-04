@@ -29,8 +29,8 @@ export class Animal extends Organism {
     const genome = genes instanceof Genome ? genes : new Genome(genes);
     const meatRatio = genome.diet?.meat || 0.0;
     const sizeScale = 0.80 + (genome.size ?? 0.5) * 0.45;
-    const initialEnergy = 90.0 + Math.random() * 10;
     const maxEnergy = (100.0 + meatRatio * 80.0) * sizeScale;
+    const initialEnergy = maxEnergy * (0.78 + Math.random() * 0.14);
 
     super(id, name, speciesName, x, y, initialEnergy, maxEnergy, genome, customImages);
 
@@ -151,7 +151,8 @@ export class Animal extends Organism {
   computeEffectivePerception(baseViewDist, targetAnimal = null) {
     const targetCamo = targetAnimal ? (targetAnimal.camouflageFactor ?? 0.0) : 0.0;
     const clampedCamo = Math.max(0.0, Math.min(1.0, targetCamo));
-    const camoReduction = clampedCamo * 0.65;
+    // Camuflagem reduz visão em até 50% (audição e movimento ainda entregam a presa a curta/média distância)
+    const camoReduction = clampedCamo * 0.50;
     return baseViewDist * (1.0 - camoReduction);
   }
 
@@ -170,13 +171,15 @@ export class Animal extends Organism {
     this.currentSize = this.getEffectiveSize();
   }
 
-  updateLifeStage() {
-    if (this.age >= this.elderAge) {
+  updateLifeStage(lifespanMul = 1.0) {
+    const effElderAge = Math.round(this.elderAge * lifespanMul);
+    const effMaxLifespan = Math.round(this.maxLifespan * lifespanMul);
+    if (this.age >= effElderAge) {
       this.lifeStage = 'elder';
-      const span = Math.max(1, this.maxLifespan - this.elderAge);
-      const senescenceProgress = Math.max(0.0, Math.min(1.0, (this.age - this.elderAge) / span));
+      const span = Math.max(1, effMaxLifespan - effElderAge);
+      const senescenceProgress = Math.max(0.0, Math.min(1.0, (this.age - effElderAge) / span));
       this.ageSpeedFactor = parseFloat((1.0 - 0.45 * senescenceProgress).toFixed(4));
-      this.fertilityFactor = parseFloat(Math.max(0.08, 1.0 - 0.92 * senescenceProgress).toFixed(4));
+      this.fertilityFactor = parseFloat(Math.max(0.25, 1.0 - 0.75 * senescenceProgress).toFixed(4));
     } else if (this.age >= this.adultAge && this.growthProgress >= 0.99) {
       this.growthProgress = 1.0;
       this.lifeStage = 'adult';
@@ -213,7 +216,7 @@ export class Animal extends Organism {
     if (wantsSprint && !this.isExhausted && this.stamina > 0) {
       this.isSprinting = true;
       const isCarnivore = (this.genes?.diet?.meat || 0) > 0.45;
-      const sizeTax = (0.7 + this.getEffectiveSize() * 0.7) * (isCarnivore ? 0.78 : 1.0);
+      const sizeTax = (0.7 + this.getEffectiveSize() * 0.7) * (isCarnivore ? 0.72 : 1.0);
       const drain = (2.4 * sizeTax) / (0.8 + health * 0.4);
       this.stamina = Math.max(0.0, this.stamina - drain);
       if (this.stamina <= 0.0) {
@@ -293,18 +296,21 @@ export class Animal extends Organism {
       totalCost *= 0.78;
     }
 
-    return totalCost;
+    const metabolismMul = engine?.equilibriumSettings?.metabolismMultiplier ?? 1.0;
+    return totalCost * metabolismMul;
   }
 
   tick(curSeason, engine, newOffspring, deadAnimals, currentCell = null) {
     this.ageOneTick();
+
+    const lifespanMul = engine?.equilibriumSettings?.lifespanMultiplier ?? 1.0;
 
     // Sincroniza crescimento caso a idade tenha sido ajustada externamente no spawn inicial
     if (this.age - this._lastTickAge > 1) {
       this.syncGrowthWithExternalAge();
     }
     this._lastTickAge = this.age;
-    this.updateLifeStage();
+    this.updateLifeStage(lifespanMul);
 
     // Conversão suave de reservas em crescimento se o juvenil estiver bem alimentado
     if (this.lifeStage === 'juvenile' && this.growthProgress < 1.0 && this.energy > 50.0) {
@@ -312,7 +318,7 @@ export class Animal extends Organism {
       const passiveGrowthEnergy = 0.10;
       this.energy = Math.max(0, this.energy - passiveGrowthEnergy);
       this.growthProgress = Math.min(1.0, this.growthProgress + (passiveGrowthEnergy / growthRequiredEnergy));
-      this.updateLifeStage();
+      this.updateLifeStage(lifespanMul);
     }
 
     if (this.mateCooldown > 0) this.mateCooldown--;
@@ -404,9 +410,10 @@ export class Animal extends Organism {
     this.consumeEnergy(cost);
 
     const g = this.genes;
-    const maxLifespan = this.maxLifespan || ((g.diet?.meat || 0) > 0.45 ? (950 + (g.size || 0.5) * 300) : (700 + (g.size || 0.5) * 150));
+    const baseMaxLifespan = this.maxLifespan || ((g.diet?.meat || 0) > 0.45 ? (950 + (g.size || 0.5) * 300) : (700 + (g.size || 0.5) * 150));
+    const effectiveMaxLifespan = Math.round(baseMaxLifespan * lifespanMul);
 
-    if (this.energy <= 0 || this.age > maxLifespan) {
+    if (this.energy <= 0 || this.age > effectiveMaxLifespan) {
       if (engine?.animalMetrics) {
         if (this.energy <= 0) engine.animalMetrics.energyDeaths++;
         else engine.animalMetrics.ageDeaths++;
@@ -425,6 +432,19 @@ export class Animal extends Organism {
 
     // Execução da IA e tomada de decisão
     this.updateAI(engine, newOffspring, cell);
+
+    // Impede que inércia faça animais terrestres invadirem água involuntariamente na margem
+    const aquaticGene = g.aquatic ?? 0.15;
+    if (aquaticGene < 0.35 && !inWater && engine?.grid) {
+      const nextR = Math.max(0, Math.min(gridRows - 1, Math.floor((this.y + this.vy) / cellSize)));
+      const nextC = Math.max(0, Math.min(gridCols - 1, Math.floor((this.x + this.vx) / cellSize)));
+      if (engine.grid[nextR]?.[nextC]?.biome === 'water') {
+        const curSpd = Math.hypot(this.vx, this.vy);
+        const safeAng = this._steerForTerrain(engine, Math.atan2(this.vy, this.vx), false);
+        this.vx = Math.cos(safeAng) * curSpd;
+        this.vy = Math.sin(safeAng) * curSpd;
+      }
+    }
 
     this.x += this.vx;
     this.y += this.vy;
@@ -511,8 +531,79 @@ export class Animal extends Organism {
   }
 
   /**
+   * Regulação reprodutiva orgânica baseada em Lotka-Volterra e capacidade de suporte (K):
+   * todo animal (carnívoro, herbívoro ou onívoro) reduz ou interrompe a reprodução quando faltam recursos.
+   */
+  computeResourceReproductionFactor(engine, isCarnivore) {
+    if (!engine) return 1.0;
+
+    const carnList = engine._carnivores || engine.animals.filter(a => a.alive && (a.genes?.diet?.meat || 0) > 0.45);
+    const herbList = engine._herbivores || engine.animals.filter(a => a.alive && (a.genes?.diet?.meat || 0) <= 0.45);
+    const carnCount = Math.max(1, carnList.length);
+    const herbCount = Math.max(0, herbList.length);
+
+    // Resposta numérica de carnívoros (razão presa/predador - Lei de Lindeman ~10% / Lotka-Volterra)
+    const ppp = herbCount / carnCount;
+    let carnResourceFactor;
+    if (carnCount <= 3 && herbCount >= 8) {
+      carnResourceFactor = Math.min(0.85, 1.0 / (1.0 + Math.exp(-0.75 * (ppp - 6.0))));
+    } else if (ppp <= 4.0 || herbCount < 6) {
+      carnResourceFactor = 0.0;
+    } else {
+      carnResourceFactor = 1.0 / (1.0 + Math.exp(-0.75 * (ppp - 9.0)));
+    }
+
+    // Resposta logística de herbívoros (biomassa vegetal efetiva vs densidade de herbívoros)
+    // No modo Econômico/Longevo, limita a densidade de suporte (~42%) para manter populações enxutas e poupar CPU
+    const plantBiomass = engine._effectivePlantBiomass ?? ((engine.plants?.length || 0) * 0.5);
+    const carcassBonus = (engine.carcasses?.length || 0) * 0.25;
+    const ecoCapacityScale = engine.equilibriumSettings?.ecoLongevityMode ? 0.42 : 1.0;
+    const effectivePlantUnits = Math.max(0.25, plantBiomass * ecoCapacityScale);
+    const herbPerPlant = herbCount / effectivePlantUnits;
+
+    let herbResourceFactor;
+    if (plantBiomass < 1.5 || herbPerPlant >= 4.0) {
+      herbResourceFactor = 0.0;
+    } else {
+      herbResourceFactor = 1.0 / (1.0 + Math.exp(1.6 * (herbPerPlant - 2.0)));
+    }
+
+    const meatAffinity = this.genes?.diet?.meat || 0;
+    const plantAffinity = this.genes?.diet?.plant || 0;
+    const carcassAffinity = this.genes?.diet?.carcass || 0;
+    const niche = engine._nicheSignals;
+
+    let baseFactor;
+    if (isCarnivore) {
+      const scavengerRelief = Math.min(0.15, carcassBonus * 0.03);
+      baseFactor = Math.max(0.0, Math.min(1.0, carnResourceFactor + (carnResourceFactor > 0 ? scavengerRelief : 0)));
+    } else if (meatAffinity > 0.15 && plantAffinity > 0.15) {
+      const wMeat = meatAffinity / (meatAffinity + plantAffinity);
+      baseFactor = Math.max(0.0, Math.min(1.0, herbResourceFactor * (1 - wMeat) + carnResourceFactor * wMeat));
+    } else {
+      baseFactor = Math.max(0.0, Math.min(1.0, herbResourceFactor));
+    }
+
+    // Liberação ecológica (Adaptive Radiation): quem já explora um nicho vago abundante sofre menos bloqueio
+    if (niche) {
+      if (niche.vacantPredator && meatAffinity >= 0.18) {
+        baseFactor = Math.max(baseFactor, Math.min(0.92, Math.max(0.55, carnResourceFactor)));
+      }
+      if (niche.vacantHerbivore && plantAffinity >= 0.10) {
+        const plantFloor = plantAffinity >= 0.22 ? 0.60 : 0.38;
+        baseFactor = Math.max(baseFactor, Math.min(0.92, Math.max(plantFloor, herbResourceFactor)));
+      }
+      if (niche.vacantScavenger && carcassAffinity >= 0.18) {
+        baseFactor = Math.max(baseFactor, 0.72);
+      }
+    }
+
+    return baseFactor;
+  }
+
+  /**
    * Busca parceiro reprodutivo e gerencia acasalamento/especiação.
-   * Regulação natural por reservas energéticas, estação reprodutiva e densidade local.
+   * Regulação natural por reservas energéticas, recursos ecológicos (Lotka-Volterra), estação e densidade.
    * Juvenis não podem entrar em seekMate().
    */
   seekMate(engine, viewDist, isCarnivore, currentCell = null) {
@@ -522,6 +613,13 @@ export class Animal extends Organism {
     }
 
     const g = this.genes;
+
+    // Fator de recursos disponíveis (Lotka-Volterra para predadores e capacidade de suporte para herbívoros)
+    const resourceFactor = this.computeResourceReproductionFactor(engine, isCarnivore);
+    if (resourceFactor <= 0.02) {
+      this.isSeekingMate = false;
+      return null;
+    }
 
     // Fator sazonal natural baseado no gene breedingSeason
     const curSeasonIdx = engine?.seasonIndex ?? 0;
@@ -552,15 +650,23 @@ export class Animal extends Organism {
     const energyRatio = this.energy / Math.max(1, this.maxEnergy);
     const energyDrive = Math.max(0.05, (energyRatio - 0.45) * 1.8);
 
-    // Senescência ('elder') reduz gradualmente a fertilidade
-    let reproductionFactor = energyDrive * seasonMultiplier * localDensityFactor * (this.fertilityFactor ?? 1.0);
+    // Senescência ('elder'), escassez de recursos e modo econômico reduzem diretamente a probabilidade de acasalamento
+    const reproMul = engine.equilibriumSettings?.reproductionMultiplier ?? 1.0;
+    const reproductionFactor = energyDrive * seasonMultiplier * localDensityFactor * resourceFactor * (this.fertilityFactor ?? 1.0) * reproMul;
 
     if (this.isSeekingMate && (this.energy < this.maxEnergy * 0.45 || this.mateCooldown > 0)) {
       this.isSeekingMate = false;
     }
 
     const canStartReproduction = this.isSeekingMate || Math.random() < Math.min(0.95, reproductionFactor);
-    const reproEnergyThreshold = isCarnivore ? (this.maxEnergy * 0.64) : (this.maxEnergy * 0.65);
+    const carnCountNow = engine._carnivores?.length ?? 0;
+    const herbCountNow = engine._herbivores?.length ?? 0;
+    const isCarnBottleneckRecovery = isCarnivore && carnCountNow <= 4 && herbCountNow >= 16;
+    const isVacantHerbRecovery = Boolean(engine._nicheSignals?.vacantHerbivore && (g.diet?.plant || 0) >= 0.10);
+    const ecoThresBoost = engine.equilibriumSettings?.ecoLongevityMode ? 0.08 : 0.0;
+    const reproEnergyThreshold = isCarnivore
+      ? (this.maxEnergy * ((isCarnBottleneckRecovery || isVacantHerbRecovery) ? 0.50 : (0.62 + ecoThresBoost)))
+      : (this.maxEnergy * (0.65 + ecoThresBoost));
 
     if (
       !canStartReproduction ||
@@ -574,9 +680,13 @@ export class Animal extends Organism {
     }
 
     const mateSearchRadius = isCarnivore
-      ? Math.max(viewDist * 4.0, 750)
-      : (viewDist * 1.2);
-    let bestMate = null, minMDist = mateSearchRadius;
+      ? (carnCountNow <= 4 ? Math.max(viewDist * 6.0, 1400) : Math.max(viewDist * 4.0, 820))
+      : (viewDist * 1.25);
+    let bestMate = null, minMDist = mateSearchRadius, bestMateScore = Infinity;
+    const myMeat = g.diet?.meat ?? 0.05;
+    const myPlant = g.diet?.plant ?? 0.85;
+    const myCarcass = g.diet?.carcass ?? 0.10;
+    const isNicheMutant = (myMeat >= 0.18 && myMeat <= 0.50) || myCarcass >= 0.22;
 
     engine.animals.forEach(other => {
       if (
@@ -606,7 +716,20 @@ export class Animal extends Organism {
 
       if (isCompatible) {
         const d = Math.hypot(other.x - this.x, other.y - this.y);
-        if (d < minMDist) { minMDist = d; bestMate = other; }
+        if (d <= mateSearchRadius) {
+          // Acasalamento assortativo leve: mutantes de nicho priorizam parceiros de dieta semelhante (evita diluição)
+          const otherDiet = other.genes?.diet || {};
+          const dietDiff = Math.abs(myMeat - (otherDiet.meat ?? 0.05))
+            + Math.abs(myPlant - (otherDiet.plant ?? 0.85))
+            + Math.abs(myCarcass - (otherDiet.carcass ?? 0.10));
+          const assortativePenalty = isNicheMutant ? dietDiff * 240 : dietDiff * 45;
+          const score = d + assortativePenalty;
+          if (score < bestMateScore) {
+            bestMateScore = score;
+            minMDist = d;
+            bestMate = other;
+          }
+        }
       }
     });
 
@@ -617,34 +740,47 @@ export class Animal extends Organism {
 
     if (minMDist < 16) {
       this.vx *= 0.1; this.vy *= 0.1;
-      const mateCost = isCarnivore ? 26.0 : 20.0;
-      this.energy -= mateCost;
-      bestMate.energy -= mateCost;
-
       this.isSeekingMate = false;
       bestMate.isSeekingMate = false;
 
-      const mateCooldownVal = isCarnivore ? 140 : 85;
-      this.mateCooldown = mateCooldownVal;
-      bestMate.mateCooldown = mateCooldownVal;
-
-      // Falha de concepção proporcional à fertilidade em senescência
+      // Falha de concepção proporcional à fertilidade em senescência (custo leve de cortejo se infértil)
       const pairFertility = ((this.fertilityFactor ?? 1.0) + (bestMate.fertilityFactor ?? 1.0)) / 2;
       if (pairFertility < 1.0 && Math.random() > pairFertility) {
+        const courtshipCost = isCarnivore ? 6.0 : 5.0;
+        this.energy -= courtshipCost;
+        bestMate.energy -= courtshipCost;
+        this.mateCooldown = 25;
+        bestMate.mateCooldown = 25;
         this.stateLabel = 'Acasalamento Infértil (Senescência)';
         return { mated: true };
       }
 
+      const metCostScale = Math.max(0.55, engine.equilibriumSettings?.metabolismMultiplier ?? 1.0);
+      const mateCost = (isCarnivore ? 24.0 : 20.0) * metCostScale;
+      this.energy -= mateCost;
+      bestMate.energy -= mateCost;
+
+      // Cooldown de acasalamento aumenta quando recursos estão escassos ou em modo econômico
+      const baseCooldown = isCarnivore
+        ? (90 + (1.0 - resourceFactor) * 95)
+        : (70 + (1.0 - resourceFactor) * 85);
+      const mateCooldownVal = Math.round(baseCooldown / Math.max(0.22, reproMul));
+      this.mateCooldown = mateCooldownVal;
+      bestMate.mateCooldown = mateCooldownVal;
+
       const baseSpecies = this.speciesName;
       const speciesData = engine.speciesRegistry[baseSpecies] || {};
       const founderGenes = speciesData.founderGenes || g;
-      const rootName = speciesData.rootName || baseSpecies.replace(/\s*(Gigante|Pigmeu|Tropical|Polar|Veloz|Robusto|Predador|Herbívoro|Aquático|Terrestre|Gregário|Solitário|Protetor|Independente|Superior|Reduzido)/g, '').trim();
+      const rootName = speciesData.rootName || baseSpecies.replace(/\s*(Gigante|Pigmeu|Tropical|Polar|Veloz|Robusto|Predador|Herbívoro|Necrófago|Aquático|Terrestre|Gregário|Solitário|Protetor|Independente|Superior|Reduzido)/g, '').trim();
 
       const childGenes = {};
       const allGeneKeys = new Set([
         ...Object.keys(g),
         ...Object.keys(bestMate.genes)
       ]);
+
+      const mutMul = engine.equilibriumSettings?.mutationRateMultiplier ?? 1.0;
+      const nicheSignals = engine._nicheSignals || null;
 
       allGeneKeys.forEach(k => {
         if (k === 'diet') {
@@ -655,13 +791,12 @@ export class Animal extends Organism {
             plant: ((dietA.plant ?? 0.85) + (dietB.plant ?? 0.85)) / 2,
             carcass: ((dietA.carcass ?? 0.10) + (dietB.carcass ?? 0.10)) / 2,
           };
-          childGenes.diet = Genome.mutateAndNormalizeDiet(avgDiet);
+          childGenes.diet = Genome.mutateAndNormalizeDiet(avgDiet, mutMul, nicheSignals);
         } else {
           const geneA = g[k] ?? bestMate.genes[k] ?? 0.5;
           const geneB = bestMate.genes[k] ?? g[k] ?? 0.5;
           const avg = (geneA + geneB) / 2;
 
-          const mutMul = engine.equilibriumSettings?.mutationRateMultiplier ?? 1.0;
           if (k === 'colorHue') {
             childGenes[k] = Math.round((avg + (Math.random() * 20 - 10) * mutMul + 360) % 360);
           } else if (k === 'thermal') {
@@ -675,6 +810,11 @@ export class Animal extends Organism {
           }
         }
       });
+
+      // Co-adaptação leve de agressividade quando uma linhagem passa a explorar predação em nicho vago
+      if (nicheSignals?.vacantPredator && (childGenes.diet?.meat ?? 0) > (g.diet?.meat ?? 0) + 0.03) {
+        childGenes.aggression = parseFloat(Math.min(1.0, (childGenes.aggression ?? 0.25) + 0.04 * mutMul).toFixed(2));
+      }
 
       const speciationCheck = Genome.evaluateAnimalSpeciation(childGenes, founderGenes, {
         parentSpeciesId: speciesData.id || baseSpecies,
@@ -695,14 +835,23 @@ export class Animal extends Organism {
       const avgOffspring = ((g.offspringCount ?? 0.4) + (bestMate.genes?.offspringCount ?? 0.4)) / 2;
 
       let clutchSize;
-      if (isCarnivore) {
-        clutchSize = (avgOffspring > 0.55 && Math.random() < 0.65) ? 2 : 1;
+      if (reproMul < 0.70) {
+        // Modo Econômico/Longevo: ninhadas reduzidas para manter população enxuta e poupar CPU
+        clutchSize = (!isCarnivore && avgOffspring > 0.75 && resourceFactor >= 0.75 && Math.random() < 0.28) ? 2 : 1;
+      } else if (isCarnivore) {
+        clutchSize = (avgOffspring > 0.55 && resourceFactor >= 0.55 && Math.random() < 0.65) ? 2 : 1;
       } else {
-        clutchSize = avgOffspring > 0.72 ? (Math.random() < 0.5 ? 3 : 2) : (avgOffspring > 0.45 && Math.random() < 0.65 ? 2 : 1);
+        if (resourceFactor < 0.45) {
+          clutchSize = 1;
+        } else {
+          clutchSize = avgOffspring > 0.72
+            ? (Math.random() < 0.5 * resourceFactor ? 3 : 2)
+            : (avgOffspring > 0.45 && Math.random() < 0.65 * resourceFactor ? 2 : 1);
+        }
       }
       if (this.lifeStage === 'elder' && pairFertility < 0.6) {
         clutchSize = 1;
-      } else if (speciationCheck.diverged && clutchSize < 2) {
+      } else if (reproMul >= 0.70 && speciationCheck.diverged && clutchSize < 2 && resourceFactor >= 0.50) {
         clutchSize = 2;
       }
 
@@ -803,9 +952,10 @@ export class Animal extends Organism {
 
         this.updateStamina(wantsSprint, curSpeed);
 
-        const angle = Math.atan2(this.y - threat.y, this.x - threat.x);
-        this.vx = this.vx * 0.50 + Math.cos(angle) * desiredSpeed * 0.50;
-        this.vy = this.vy * 0.50 + Math.sin(angle) * desiredSpeed * 0.50;
+        const rawFleeAngle = Math.atan2(this.y - threat.y, this.x - threat.x);
+        const safeFleeAngle = this._steerForTerrain(engine, rawFleeAngle, inWater);
+        this.vx = this.vx * 0.50 + Math.cos(safeFleeAngle) * desiredSpeed * 0.50;
+        this.vy = this.vy * 0.50 + Math.sin(safeFleeAngle) * desiredSpeed * 0.50;
         return;
       } else if (this.fleeTicks > 0) {
         this.fleeTicks = Math.max(0, this.fleeTicks - 2);
@@ -814,76 +964,56 @@ export class Animal extends Organism {
 
     // 2. Busca por Alimento
     const satietyRatio = engine.equilibriumSettings?.predatorSatietyThreshold ?? 0.72;
-    const hungerThreshold = isCarnivore ? (this.maxEnergy * Math.max(0.2, satietyRatio)) : 85.0;
+    const hungerThreshold = isCarnivore
+      ? (this.maxEnergy * Math.max(0.2, satietyRatio))
+      : (this.maxEnergy * 0.78);
     if (this.energy < hungerThreshold) {
-      // A. Necrofagia
-      const isScavenger = (g.diet?.carcass || 0) >= 0.35;
-      const carcassHungerThreshold = (isCarnivore || isScavenger) ? (this.maxEnergy * 0.80) : 25.0;
-      if ((g.diet?.carcass || 0) > 0.08 && this.energy < carcassHungerThreshold) {
-        let bestCarcass = null, minCDist = isScavenger ? viewDist * 1.35 : viewDist;
+      // A. Necrofagia (olfato de carniça + prioridade inteligente vs caça)
+      const carcassDiet = g.diet?.carcass || 0;
+      const isScavenger = carcassDiet >= 0.30;
+      const minCarcassFloor = engine._nicheSignals?.vacantScavenger ? 0.04 : 0.06;
+      const carcassHungerThreshold = (isCarnivore || isScavenger || carcassDiet >= 0.15)
+        ? (this.maxEnergy * 0.80)
+        : (this.maxEnergy * 0.42);
+      let bestCarcass = null, minCDist = (isCarnivore || isScavenger) ? Math.max(viewDist * 1.35, 220) : viewDist;
+      if (carcassDiet >= minCarcassFloor && this.energy < carcassHungerThreshold) {
         engine.carcasses.forEach(c => {
           if (!c || c.remainingEnergy <= 0) return;
           const isConspecificCarcass = (c.speciesName === this.speciesName);
-          if (isConspecificCarcass && (!isCarnivore || this.energy >= 25.0)) return;
+          if (isConspecificCarcass && (!isCarnivore || this.energy >= this.maxEnergy * 0.18)) return;
 
           const d = Math.hypot(c.x - this.x, c.y - this.y);
           if (d < minCDist) { minCDist = d; bestCarcass = c; }
         });
-
-        if (bestCarcass) {
-          if (engine.aiMetrics) {
-            engine.aiMetrics.carcassTargets++;
-            engine.aiMetrics.carcassDistanceTotal += minCDist;
-            if (minCDist >= 18) engine.aiMetrics.carcassFarTargets++;
-            engine.aiMetrics.carcassMaxDistance = Math.max(engine.aiMetrics.carcassMaxDistance, minCDist);
-          }
-          targetX = bestCarcass.x;
-          targetY = bestCarcass.y;
-          desiredSpeed = this.cruiseSpeed * 1.20;
-          this.stateLabel = 'Comendo Carcaça';
-
-          if (minCDist < 18) {
-            if (engine.aiMetrics) {
-              engine.aiMetrics.carcassMeals++;
-              if (isCarnivore) engine.aiMetrics.carnivoreCarcassMeals++;
-              else engine.aiMetrics.herbivoreCarcassMeals++;
-            }
-            this.vx *= 0.1; this.vy *= 0.1;
-            const carcassCell = engine.grid[bestCarcass.r]?.[bestCarcass.c] || cell;
-            const bite = bestCarcass.consumeBite(4.0, carcassCell);
-
-            if (bestCarcass.speciesName === this.speciesName && Math.random() < 0.40) {
-              if (engine.aiMetrics) engine.aiMetrics.prionInfections++;
-              this.isDiseased = true;
-              this.diseaseTimer = Math.min(200, (this.diseaseTimer || 0) + 120);
-              this.stateLabel = '☣️ Canibalismo (Infectado por Príon!)';
-              if (typeof toast === 'function' && Math.random() < 0.25) {
-                toast(`☣️ ${this.name} contraiu Príon por necro-canibalismo!`);
-              }
-            }
-
-            this.gainEnergy(bite * 0.80);
-            this.updateStamina(false, 0);
-            return;
-          }
-        }
       }
 
-      // B. Predação (com Camuflagem + Sprint/Stamina)
-      const satietyThreshold = this.maxEnergy * satietyRatio;
-      const isCarnivoreAgent = (g.diet?.meat || 0) > 0.45;
-      const isHungryCarnivore = isCarnivoreAgent && !targetX && this.energy < satietyThreshold;
+      // B. Predação Contínua (Carnívoros e Onívoros oportunistas com meat >= 0.18, sem degrau binário)
+      const meatRatio = g.diet?.meat || 0;
+      const satietyThreshold = this.maxEnergy * (isCarnivore ? satietyRatio : Math.min(0.76, 0.45 + meatRatio * 0.45));
+      const canHuntAgent = meatRatio >= 0.18;
+      const huntEfficiency = Math.min(1.0, 0.40 + meatRatio * 0.80);
+      let bestPrey = null, minPDist = viewDist;
+      let matchedEffectivePerception = viewDist;
+      const mySize = this.getEffectiveSize();
 
-      if (isHungryCarnivore) {
-        const sizeAdvantage = 1.15 + (g.aggression || 0.3) * 0.6;
-        let bestPrey = null, minPDist = viewDist;
-        let matchedEffectivePerception = viewDist;
-        const mySize = this.getEffectiveSize();
+      if (canHuntAgent && this.energy < satietyThreshold) {
+        const sizeAdvantage = 0.78 + meatRatio * 0.45 + (g.aggression || 0.3) * 0.55;
+        // Resposta Funcional Holling Tipo III: quando presas ficam raras, refúgio espacial reduz detecção por predadores não famintos
+        const herbCountNow = engine._herbivores?.length ?? 20;
+        const carnCountNow = Math.max(1, engine._carnivores?.length ?? 1);
+        const pppNow = herbCountNow / carnCountNow;
+        let preyRefugeScale = 1.0;
+        if (herbCountNow <= 10 && this.energy >= this.maxEnergy * 0.40) {
+          preyRefugeScale = 0.06;
+        } else if ((herbCountNow < 20 || (pppNow < 3.0 && herbCountNow < 32)) && this.energy >= this.maxEnergy * 0.36) {
+          preyRefugeScale = Math.max(0.14, Math.min(1.0, Math.pow(herbCountNow / 22.0, 1.8)));
+        }
 
         engine.animals.forEach(other => {
           if (other === this || !other.alive) return;
           const isSameSpecies = (other.speciesName === this.speciesName);
-          if (isSameSpecies && this.energy >= 20.0) return;
+          // Evita fratricídio autodestrutivo de matilha (só ataca coespecífico se doente ou muito canibal)
+          if (isSameSpecies && !other.isDiseased && (g.diet?.cannibalism ?? 0) < 0.35) return;
 
           // Garante avaliação inicial da camuflagem da presa mesmo no tick 1
           if (!other._camouflageEvaluated && engine?.grid && typeof other.calculateCamouflage === 'function') {
@@ -897,8 +1027,8 @@ export class Animal extends Organism {
             : (other.genes.size || 0.5);
           const isTargetVulnerable = (mySize * sizeAdvantage) > preySize;
 
-          if (isTargetVulnerable || this.energy < 25.0) {
-            const effectivePerception = this.computeEffectivePerception(viewDist, other);
+          if (isTargetVulnerable || (isCarnivore && this.energy < this.maxEnergy * 0.25)) {
+            const effectivePerception = this.computeEffectivePerception(viewDist, other) * preyRefugeScale;
             const d = Math.hypot(other.x - this.x, other.y - this.y);
             if (d <= effectivePerception && d < minPDist) {
               minPDist = d;
@@ -907,72 +1037,129 @@ export class Animal extends Organism {
             }
           }
         });
+      }
 
-        if (bestPrey) {
-          this.effectivePerception = matchedEffectivePerception;
-          targetX = bestPrey.x;
-          targetY = bestPrey.y;
-          this.state = 'hunting';
-          wantsSprint = true;
+      // Onívoro com alta afinidade vegetal prefere planta próxima se não estiver faminto e não houver nicho predador vago
+      const preferPlantAsOmnivore = !isCarnivore && (g.diet?.plant || 0) > meatRatio * 1.6 && !engine._nicheSignals?.vacantPredator && this.energy > this.maxEnergy * 0.45 && minPDist > 45;
+      if (preferPlantAsOmnivore) {
+        bestPrey = null;
+      }
 
-          if (!this.isExhausted && this.stamina > 0) {
-            const staminaBoost = this.stamina < 20 ? (this.stamina / 20) : 1.0;
-            desiredSpeed = this.cruiseSpeed + (this.sprintSpeed - this.cruiseSpeed) * staminaBoost;
-            this.stateLabel = 'Caçando Presa!';
-          } else {
-            desiredSpeed = this.cruiseSpeed * 0.80;
-            this.stateLabel = 'Caçando (Exausto!)';
-            // Evita perseguição infinita quando exausto e fora de alcance próximo
-            if (this.isExhausted && minPDist > 35) {
-              targetX = null;
-              targetY = null;
-              this.state = 'wandering';
-              wantsSprint = false;
-              desiredSpeed = this.cruiseSpeed;
+      // Prioriza carcaça se ela estiver mais próxima do que a presa viva (ou se carnívoro estiver faminto e sem presa ao alcance imediato)
+      const preferCarcass = bestCarcass && (
+        !bestPrey ||
+        minCDist < minPDist * 1.15 ||
+        (this.energy < this.maxEnergy * 0.45 && minPDist > 70)
+      );
+
+      if (preferCarcass) {
+        if (engine.aiMetrics) {
+          engine.aiMetrics.carcassTargets++;
+          engine.aiMetrics.carcassDistanceTotal += minCDist;
+          if (minCDist >= 18) engine.aiMetrics.carcassFarTargets++;
+          engine.aiMetrics.carcassMaxDistance = Math.max(engine.aiMetrics.carcassMaxDistance, minCDist);
+        }
+        targetX = bestCarcass.x;
+        targetY = bestCarcass.y;
+        desiredSpeed = this.cruiseSpeed * 1.25;
+        this.stateLabel = minCDist < 26 ? 'Comendo Carcaça' : 'Farejando Carcaça';
+
+        if (minCDist < 18) {
+          if (engine.aiMetrics) {
+            engine.aiMetrics.carcassMeals++;
+            if (isCarnivore) engine.aiMetrics.carnivoreCarcassMeals++;
+            else engine.aiMetrics.herbivoreCarcassMeals++;
+          }
+          this.vx *= 0.1; this.vy *= 0.1;
+          const carcassCell = engine.grid[bestCarcass.r]?.[bestCarcass.c] || cell;
+          const bite = bestCarcass.consumeBite(4.5, carcassCell);
+
+          if (bestCarcass.speciesName === this.speciesName && Math.random() < 0.15) {
+            if (engine.aiMetrics) engine.aiMetrics.prionInfections++;
+            this.isDiseased = true;
+            this.diseaseTimer = Math.min(180, (this.diseaseTimer || 0) + 100);
+            this.stateLabel = '☣️ Canibalismo (Infectado por Príon!)';
+            if (typeof toast === 'function' && Math.random() < 0.25) {
+              toast(`☣️ ${this.name} contraiu Príon por necro-canibalismo!`);
             }
           }
 
-          if (targetX !== null && minPDist < 22 && this.attackCooldown === 0) {
-            this.attackCooldown = 15;
-            this.vx *= 0.2; this.vy *= 0.2;
+          this.gainEnergy(bite * 0.85);
+          this.updateStamina(false, 0);
+          return;
+        }
+      } else if (bestPrey) {
+        this.effectivePerception = matchedEffectivePerception;
+        // Predição leve de trajetória para interceptar presa em movimento
+        const leadFactor = Math.min(4.0, minPDist / Math.max(1.0, this.sprintSpeed * 6.0));
+        targetX = bestPrey.x + (bestPrey.vx || 0) * leadFactor;
+        targetY = bestPrey.y + (bestPrey.vy || 0) * leadFactor;
+        this.state = 'hunting';
 
-            const predAggro = (g.aggression || 0.3);
-            const preySize = typeof bestPrey.getEffectiveSize === 'function'
-              ? bestPrey.getEffectiveSize()
-              : (bestPrey.genes.size || 0.5);
+        // Stalking (trote econômico) quando longe (>95px) para guardar stamina pro bote final
+        const inSprintZone = minPDist <= 95;
+        wantsSprint = inSprintZone;
 
-            const damage = (28.0 + predAggro * 35.0) * (mySize / Math.max(0.2, preySize));
-            bestPrey.energy -= damage;
+        if (inSprintZone && !this.isExhausted && this.stamina > 0) {
+          const staminaBoost = this.stamina < 20 ? (this.stamina / 20) : 1.0;
+          desiredSpeed = this.cruiseSpeed + (this.sprintSpeed - this.cruiseSpeed) * staminaBoost;
+          this.stateLabel = 'Caçando Presa!';
+        } else if (!inSprintZone) {
+          desiredSpeed = this.cruiseSpeed * 1.32;
+          this.stateLabel = 'Espreitando Presa';
+        } else {
+          // Quando exausto durante a perseguição, mantém trote sustentável recuperando stamina em vez de abandonar e girar aleatoriamente
+          desiredSpeed = this.cruiseSpeed * 0.92;
+          this.stateLabel = 'Caçando (Fôlego)';
+          wantsSprint = false;
+          if (minPDist > viewDist * 0.85) {
+            targetX = null;
+            targetY = null;
+            this.state = 'wandering';
+            desiredSpeed = this.cruiseSpeed;
+          }
+        }
 
-            if (bestPrey.energy <= 0) {
-              bestPrey.alive = false;
-              if (engine.aiMetrics) {
-                if (bestPrey.speciesName === this.speciesName) engine.aiMetrics.cannibalAttacks++;
-                else engine.aiMetrics.otherSpeciesKills++;
-                if ((bestPrey.genes.diet?.meat || 0) > 0.45) engine.aiMetrics.carnivorePreyKills++;
-                else engine.aiMetrics.nonCarnivorePreyKills++;
-              }
+        if (targetX !== null && minPDist < 22 && this.attackCooldown === 0) {
+          this.attackCooldown = 14;
+          this.vx *= 0.2; this.vy *= 0.2;
 
-              const meatGain = (42.0 + preySize * 52.0) * 0.72;
-              this.gainEnergy(meatGain);
-              bestPrey.carcassEnergy = (42.0 + preySize * 52.0) * 0.28;
-              this.stateLabel = 'Abateu Presa!';
-              this.updateStamina(true, 0);
-              return;
-            } else {
-              this.stateLabel = 'Atacando Presa!';
-              bestPrey.vx += (this.vx * 1.5);
-              bestPrey.vy += (this.vy * 1.5);
+          const predAggro = (g.aggression || 0.3);
+          const preySize = typeof bestPrey.getEffectiveSize === 'function'
+            ? bestPrey.getEffectiveSize()
+            : (bestPrey.genes.size || 0.5);
+
+          const damage = (28.0 + predAggro * 35.0) * (mySize / Math.max(0.2, preySize)) * huntEfficiency;
+          bestPrey.energy -= damage;
+
+          if (bestPrey.energy <= 0) {
+            bestPrey.alive = false;
+            if (engine.aiMetrics) {
+              if (bestPrey.speciesName === this.speciesName) engine.aiMetrics.cannibalAttacks++;
+              else engine.aiMetrics.otherSpeciesKills++;
+              if ((bestPrey.genes.diet?.meat || 0) > 0.45) engine.aiMetrics.carnivorePreyKills++;
+              else engine.aiMetrics.nonCarnivorePreyKills++;
             }
+
+            const meatGain = (42.0 + preySize * 52.0) * 0.72 * huntEfficiency;
+            this.gainEnergy(meatGain);
+            bestPrey.carcassEnergy = (42.0 + preySize * 52.0) * 0.28;
+            this.stateLabel = 'Abateu Presa!';
+            this.updateStamina(true, 0);
+            return;
+          } else {
+            this.stateLabel = 'Atacando Presa!';
+            bestPrey.vx += (this.vx * 1.2);
+            bestPrey.vy += (this.vy * 1.2);
           }
         }
       }
 
-      // C. Herbivoria (Velocidade de cruzeiro econômica)
+      // C. Herbivoria Contínua (escala com diet.plant; plasticidade alimentar quando faltam presas)
       const plantDiet = g.diet?.plant || 0;
-      const isTrueCarnivore = (g.diet?.meat || 0) > 0.45;
-      const plantHungerThreshold = isTrueCarnivore ? this.maxEnergy * 0.20 : 85.0;
-      if (!targetX && plantDiet > 0.15 && this.energy < plantHungerThreshold && engine.plants.length > 0) {
+      const vacantHerbBoost = engine._nicheSignals?.vacantHerbivore ? 0.30 : 0.0;
+      const plantHungerThreshold = this.maxEnergy * Math.min(0.78, Math.max(0.20, 0.14 + plantDiet * 1.10 + vacantHerbBoost));
+      if (!targetX && plantDiet >= 0.10 && this.energy < plantHungerThreshold && engine.plants.length > 0) {
         let bestPlant = null, minPlDist = viewDist;
         engine.plants.forEach(p => {
           if (!p || p.growth < 0.15) return;
@@ -1005,7 +1192,7 @@ export class Animal extends Organism {
             }
 
             const calories = (Math.max(0.06, biteAmount) / 0.20) * (bestPlant.hasFruit ? 26.0 : 18.0);
-            const plantAffinityScale = isTrueCarnivore ? 0.22 : Math.min(1.0, Math.max(0.25, plantDiet / 0.55));
+            const plantAffinityScale = Math.min(1.0, Math.max(0.20, plantDiet / 0.55));
             this.gainEnergy(calories * 0.85 * plantAffinityScale);
 
             bestPlant.energy -= biteAmount * 16.0;
@@ -1098,9 +1285,10 @@ export class Animal extends Organism {
     }
 
     if (targetX !== null && targetY !== null) {
-      const angle = Math.atan2(targetY - this.y, targetX - this.x);
-      this.vx = this.vx * 0.55 + Math.cos(angle) * desiredSpeed * 0.45;
-      this.vy = this.vy * 0.55 + Math.sin(angle) * desiredSpeed * 0.45;
+      const rawAngle = Math.atan2(targetY - this.y, targetX - this.x);
+      const safeAngle = this._steerForTerrain(engine, rawAngle, inWater);
+      this.vx = this.vx * 0.55 + Math.cos(safeAngle) * desiredSpeed * 0.45;
+      this.vy = this.vy * 0.55 + Math.sin(safeAngle) * desiredSpeed * 0.45;
     } else {
       // Ao retornar para forrageio/cruzeiro, desacelera suavemente do sprint
       const spd = Math.hypot(this.vx, this.vy);
@@ -1111,12 +1299,90 @@ export class Animal extends Organism {
       }
       if (Math.random() < 0.07) {
         const randAngle = Math.random() * Math.PI * 2;
-        this.vx = Math.cos(randAngle) * desiredSpeed;
-        this.vy = Math.sin(randAngle) * desiredSpeed;
+        const safeRandAngle = this._steerForTerrain(engine, randAngle, inWater);
+        this.vx = Math.cos(safeRandAngle) * desiredSpeed;
+        this.vy = Math.sin(safeRandAngle) * desiredSpeed;
+      } else {
+        const curAngle = Math.atan2(this.vy || 0.01, this.vx || 0.01);
+        const steeredAngle = this._steerForTerrain(engine, curAngle, inWater);
+        if (Math.abs(steeredAngle - curAngle) > 0.05) {
+          const moveSpd = Math.max(desiredSpeed * 0.85, spd);
+          this.vx = Math.cos(steeredAngle) * moveSpd;
+          this.vy = Math.sin(steeredAngle) * moveSpd;
+        }
       }
     }
 
     this.updateStamina(wantsSprint, curSpeed);
+  }
+
+  /**
+   * Evita que animais terrestres fiquem presos na água (ou aquáticos em terra seca)
+   * ajustando o ângulo de direção para a célula habitável mais próxima.
+   */
+  _steerForTerrain(engine, desiredAngle, currentlyInWater) {
+    if (!engine?.grid) return desiredAngle;
+    const aquatic = this.genes?.aquatic ?? 0.15;
+    const isAquatic = aquatic > 0.65;
+    const isLandBound = aquatic < 0.35;
+    if (!isAquatic && !isLandBound) return desiredAngle;
+
+    const gridRows = engine.gridRows ?? engine.grid.length;
+    const gridCols = engine.gridCols ?? (engine.grid[0]?.length || 0);
+    const cellSize = engine.cellSize ?? 26;
+    const curR = Math.max(0, Math.min(gridRows - 1, Math.floor(this.y / cellSize)));
+    const curC = Math.max(0, Math.min(gridCols - 1, Math.floor(this.x / cellSize)));
+
+    const isCellSuitable = (r, c) => {
+      const cell = engine.grid[r]?.[c];
+      if (!cell) return false;
+      return isAquatic ? (cell.biome === 'water') : (cell.biome !== 'water');
+    };
+
+    // Se já está em terreno inadequado, busca imediatamente a célula adequada mais próxima
+    const stuckInBadTerrain = isLandBound ? currentlyInWater : !currentlyInWater;
+    if (stuckInBadTerrain) {
+      let bestAngle = desiredAngle;
+      let bestDist = Infinity;
+      for (let radius = 1; radius <= 3; radius++) {
+        for (let dr = -radius; dr <= radius; dr++) {
+          for (let dc = -radius; dc <= radius; dc++) {
+            const nr = curR + dr;
+            const nc = curC + dc;
+            if (!isCellSuitable(nr, nc)) continue;
+            const cx = (nc + 0.5) * cellSize;
+            const cy = (nr + 0.5) * cellSize;
+            const d = Math.hypot(cx - this.x, cy - this.y);
+            if (d < bestDist) {
+              bestDist = d;
+              bestAngle = Math.atan2(cy - this.y, cx - this.x);
+            }
+          }
+        }
+        if (bestDist < Infinity) return bestAngle;
+      }
+      return desiredAngle;
+    }
+
+    // Verifica um passo à frente para não entrar à toa em terreno inadequado
+    const lookDist = cellSize * 1.1;
+    const checkPos = (ang) => {
+      const nx = this.x + Math.cos(ang) * lookDist;
+      const ny = this.y + Math.sin(ang) * lookDist;
+      if (nx < 12 || ny < 12 || nx > gridCols * cellSize - 12 || ny > gridRows * cellSize - 12) return false;
+      const nr = Math.floor(ny / cellSize);
+      const nc = Math.floor(nx / cellSize);
+      return isCellSuitable(nr, nc);
+    };
+
+    if (checkPos(desiredAngle)) return desiredAngle;
+
+    const offsets = [0.55, -0.55, 1.1, -1.1, 1.65, -1.65, 2.3, -2.3, Math.PI];
+    for (let i = 0; i < offsets.length; i++) {
+      const cand = desiredAngle + offsets[i];
+      if (checkPos(cand)) return cand;
+    }
+    return desiredAngle;
   }
 
   /**

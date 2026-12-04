@@ -9,12 +9,48 @@ import { PreviewRenderer } from '../renderer.js';
 import { SimulationEngine } from '../SimulationEngine.js';
 
 export const WORLD_BIOMES = [
-  { id: 'random',  name: 'Aleatório',     desc: 'Biomas misturados organicamente por ruído fractal' },
-  { id: 'islands', name: 'Arquipélago',   desc: 'Ilhas férteis cercadas por oceanos de água azul' },
-  { id: 'savanna', name: 'Savana Mista',  desc: 'Planícies secas, arbustos esparsos e oásis' },
-  { id: 'fertile', name: 'Vale Fértil',   desc: 'Solo fértil, alta umidade, lagos e floresta densa' },
-  { id: 'desert',  name: 'Deserto Árido', desc: 'Solos arenosos e rochosos sob calor abrasador' },
-  { id: 'frozen',  name: 'Tundra Gelada', desc: 'Gelo, solos rochosos e baixas temperaturas' },
+  {
+    id: 'temperate',
+    name: 'Padrão Uniforme',
+    desc: 'Clima ameno e solo homogêneo, ideal para estabilidade e evolução',
+    envDefaults: { temp: 0, water: 4, rocky: 4, fertility: 65, sunlight: 75 }
+  },
+  {
+    id: 'fertile',
+    name: 'Vale Fértil',
+    desc: 'Solo fértil, alta umidade, lagos e floresta densa',
+    envDefaults: { temp: 2, water: 12, rocky: 4, fertility: 85, sunlight: 80 }
+  },
+  {
+    id: 'savanna',
+    name: 'Savana Mista',
+    desc: 'Clima quente, planícies secas, arbustos esparsos e oásis',
+    envDefaults: { temp: 4, water: 6, rocky: 10, fertility: 45, sunlight: 85 }
+  },
+  {
+    id: 'desert',
+    name: 'Deserto Quente',
+    desc: 'Solos arenosos e rochosos sob calor intenso e sol forte',
+    envDefaults: { temp: 7, water: 2, rocky: 18, fertility: 25, sunlight: 95 }
+  },
+  {
+    id: 'frozen',
+    name: 'Taiga / Tundra Fria',
+    desc: 'Clima frio, baixa insolação, gelo e solos rochosos',
+    envDefaults: { temp: -7, water: 14, rocky: 14, fertility: 35, sunlight: 45 }
+  },
+  {
+    id: 'islands',
+    name: 'Arquipélago',
+    desc: 'Ilhas férteis cercadas por oceanos sob clima marítimo',
+    envDefaults: { temp: 2, water: 36, rocky: 6, fertility: 65, sunlight: 80 }
+  },
+  {
+    id: 'random',
+    name: 'Aleatório (Misto)',
+    desc: 'Biomas misturados por gradiente planetário dos polos ao equador',
+    envDefaults: { temp: 0, water: 10, rocky: 8, fertility: 60, sunlight: 70 }
+  },
 ];
 
 export const STARTER_ANIMALS = [
@@ -90,7 +126,7 @@ export const STARTER_PLANTS = [
 ];
 
 export class WorldCreatorController {
-  static selectedBiomeId = 'random';
+  static selectedBiomeId = 'temperate';
   static worldSpeciesSelection = {
     animals: {},
     plants: {}
@@ -155,7 +191,28 @@ export class WorldCreatorController {
       }
     });
 
+    WorldCreatorController.applyBiomeEnvDefaults(WorldCreatorController.selectedBiomeId);
     WorldCreatorController.refreshSpeciesCounts();
+  }
+
+  static getBiomeEnvDefaults(id) {
+    const found = WORLD_BIOMES.find(b => b.id === id);
+    return found?.envDefaults || { temp: 0, water: 4, rocky: 4, fertility: 65, sunlight: 75 };
+  }
+
+  static applyBiomeEnvDefaults(id) {
+    const env = WorldCreatorController.getBiomeEnvDefaults(id);
+    const setSlider = (elId, val, labelText) => {
+      const input = document.getElementById(elId);
+      const valEl = document.getElementById(elId + '-val');
+      if (input) input.value = val;
+      if (valEl) valEl.textContent = labelText;
+    };
+    setSlider('world-init-temp', env.temp, (env.temp >= 0 ? '+' : '') + env.temp + '°C');
+    setSlider('world-water-ratio', env.water, env.water + '%');
+    setSlider('world-rocky-ratio', env.rocky, env.rocky + '%');
+    setSlider('world-soil-fertility', env.fertility, env.fertility + '%');
+    setSlider('world-sunlight', env.sunlight, env.sunlight + '%');
   }
 
   static selectBiome(id) {
@@ -163,6 +220,7 @@ export class WorldCreatorController {
     document.querySelectorAll('.world-card').forEach(c => c.classList.remove('sel'));
     const target = document.getElementById(`biome-card-${id}`);
     if (target) target.classList.add('sel');
+    WorldCreatorController.applyBiomeEnvDefaults(id);
   }
 
   static refreshSpeciesCounts() {
@@ -244,7 +302,7 @@ export class WorldCreatorController {
     }
 
     const baseMaxVal = type === 'animal' ? 80 : 120;
-    const maxVal = Math.max(baseMaxVal, count);
+    const maxVal = baseMaxVal;
 
     card.innerHTML = `
       <div class="species-card-thumb">
@@ -302,7 +360,7 @@ export class WorldCreatorController {
   static adjustAllSpeciesCounts(type, delta) {
     const targetMap = WorldCreatorController.worldSpeciesSelection[type === 'animal' ? 'animals' : 'plants'];
     const baseMaxVal = type === 'animal' ? 80 : 120;
-    const maxVal = Math.max(baseMaxVal, count);
+    const maxVal = baseMaxVal;
     Object.keys(targetMap).forEach(id => {
       const current = targetMap[id].count || 0;
       const next = Math.max(0, Math.min(maxVal, current + delta));
@@ -589,40 +647,49 @@ export class WorldCreatorController {
       const satiety = parseInt(document.getElementById('world-predator-satiety')?.value || 65) / 100;
       const seedBank = parseInt(document.getElementById('world-seed-bank')?.value || 14) / 100;
       const homeostasis = document.getElementById('world-auto-homeostasis')?.checked ?? true;
+      const ecoLongevity = document.getElementById('world-eco-longevity')?.checked ?? false;
 
       if (engine.equilibriumSettings) {
         engine.equilibriumSettings.mutationRateMultiplier = mutRate;
         engine.equilibriumSettings.predatorSatietyThreshold = satiety;
         engine.equilibriumSettings.seedBankRate = seedBank;
         engine.equilibriumSettings.autoHomeostasis = homeostasis;
+        if (typeof engine.setEcoLongevityMode === 'function') {
+          engine.setEcoLongevityMode(ecoLongevity);
+        }
       }
 
-      // ── Ambiente Personalizado ──────────────────────────────
-      const initTempOffset = parseInt(document.getElementById('world-init-temp')?.value || 0);
-      const waterRatio = parseInt(document.getElementById('world-water-ratio')?.value || 8) / 100;
-      const rockyRatio = parseInt(document.getElementById('world-rocky-ratio')?.value || 6) / 100;
-      const soilFertility = parseInt(document.getElementById('world-soil-fertility')?.value || 60) / 100;
-      const sunlightMod = parseInt(document.getElementById('world-sunlight')?.value || 70) / 100;
+      // ── Ambiente Personalizado / Clima Padrão do Bioma ──────
+      const biomeDefaults = WorldCreatorController.getBiomeEnvDefaults(worldConfig.biome);
+      const initTempOffset = parseInt(document.getElementById('world-init-temp')?.value ?? biomeDefaults.temp);
+      const waterRatio = parseInt(document.getElementById('world-water-ratio')?.value ?? biomeDefaults.water) / 100;
+      const rockyRatio = parseInt(document.getElementById('world-rocky-ratio')?.value ?? biomeDefaults.rocky) / 100;
+      const soilFertility = parseInt(document.getElementById('world-soil-fertility')?.value ?? biomeDefaults.fertility) / 100;
+      const sunlightMod = parseInt(document.getElementById('world-sunlight')?.value ?? biomeDefaults.sunlight) / 100;
+
+      const baseWaterRatio = Math.max(0.01, biomeDefaults.water / 100);
+      const baseRockyRatio = Math.max(0.01, biomeDefaults.rocky / 100);
+      const fallbackLandBiome = (worldConfig.biome === 'random' || worldConfig.biome === 'islands' || worldConfig.biome === 'fertile')
+        ? 'temperate'
+        : (worldConfig.biome === 'frozen' ? 'tundra' : (worldConfig.biome || 'temperate'));
 
       // Temperatura base: 1°C de slider ≈ 0.0625 unidade interna
       engine.climateOffset = initTempOffset / 16.0;
 
-      // Proporção de água / rocha personalizada
-      if (Math.abs(waterRatio - 0.08) > 0.01 || Math.abs(rockyRatio - 0.06) > 0.01) {
+      // Proporção de água / rocha personalizada (somente quando o usuário alterar em relação ao padrão do bioma)
+      if (Math.abs(waterRatio - biomeDefaults.water / 100) > 0.01 || Math.abs(rockyRatio - biomeDefaults.rocky / 100) > 0.01) {
         for (let r = 0; r < engine.gridRows; r++) {
           for (let c = 0; c < engine.gridCols; c++) {
             const cell = engine.grid[r][c];
             const rnd = Math.random();
-            if (cell.biome === 'water' && rnd > waterRatio / 0.08) {
-              cell.biome = worldConfig.biome || 'fertile';
-              cell.moisture = 0.6;
-            } else if (cell.biome !== 'water' && rnd < Math.max(0, waterRatio - 0.08)) {
-              cell.biome = 'water';
-              cell.moisture = 1.0;
-            } else if (cell.biome === 'rocky' && rnd > rockyRatio / 0.06) {
-              cell.biome = worldConfig.biome || 'fertile';
-            } else if (cell.biome !== 'water' && cell.biome !== 'rocky' && rnd < Math.max(0, rockyRatio - 0.06)) {
-              cell.biome = 'rocky';
+            if (cell.biome === 'water' && rnd > waterRatio / baseWaterRatio) {
+              cell.applyBiome(fallbackLandBiome, { preservePhysicalState: false });
+            } else if (cell.biome !== 'water' && rnd < Math.max(0, waterRatio - baseWaterRatio)) {
+              cell.applyBiome('water', { preservePhysicalState: false });
+            } else if (cell.biome === 'rocky' && rnd > rockyRatio / baseRockyRatio) {
+              cell.applyBiome(fallbackLandBiome, { preservePhysicalState: false });
+            } else if (cell.biome !== 'water' && cell.biome !== 'rocky' && rnd < Math.max(0, rockyRatio - baseRockyRatio)) {
+              cell.applyBiome('rocky', { preservePhysicalState: true });
             }
           }
         }

@@ -290,19 +290,34 @@ export class SimulationController {
       el.dispatchEvent(new Event('input'));
     };
 
+    const setEcoLongevity = (enabled) => {
+      const ecoCb = document.getElementById('world-eco-longevity');
+      if (ecoCb) { ecoCb.checked = enabled; ecoCb.dispatchEvent(new Event('change')); }
+    };
+
     if (preset === 'sustainable') {
       setVal('world-mutation-rate', '1.0');
       setVal('world-predator-satiety', '65');
       setVal('world-seed-bank', '14');
       const cb = document.getElementById('world-auto-homeostasis');
       if (cb) { cb.checked = true; cb.dispatchEvent(new Event('change')); }
+      setEcoLongevity(false);
       UIController.toast('🟢 Preset "Equilíbrio Estável" aplicado!');
+    } else if (preset === 'eco-longevity') {
+      setVal('world-mutation-rate', '1.2');
+      setVal('world-predator-satiety', '70');
+      setVal('world-seed-bank', '10');
+      const cb = document.getElementById('world-auto-homeostasis');
+      if (cb) { cb.checked = true; cb.dispatchEvent(new Event('change')); }
+      setEcoLongevity(true);
+      UIController.toast('🐢 Modo "Econômico / Longevo" ativado: menos reprodução, mais longevidade e menor uso de CPU!');
     } else if (preset === 'fast-evolution') {
       setVal('world-mutation-rate', '2.2');
       setVal('world-predator-satiety', '70');
       setVal('world-seed-bank', '22');
       const cb = document.getElementById('world-auto-homeostasis');
       if (cb) { cb.checked = true; cb.dispatchEvent(new Event('change')); }
+      setEcoLongevity(false);
       UIController.toast('⚡ Preset "Evolução Acelerada" aplicado!');
     } else if (preset === 'hardcore') {
       setVal('world-mutation-rate', '1.5');
@@ -310,6 +325,7 @@ export class SimulationController {
       setVal('world-seed-bank', '4');
       const cb = document.getElementById('world-auto-homeostasis');
       if (cb) { cb.checked = false; cb.dispatchEvent(new Event('change')); }
+      setEcoLongevity(false);
       UIController.toast('🦁 Preset "Mundo Selvagem" aplicado! Sem rede de segurança.');
     }
   }

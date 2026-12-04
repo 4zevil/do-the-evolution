@@ -751,8 +751,18 @@
             </label>
           </div>
 
+          <div class="cfg-row">
+            <label>🐢 Modo Econômico / Longevo (Poupa CPU)</label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" id="world-eco-longevity" style="width:16px;height:16px;"
+                onchange="document.getElementById('world-eco-longevity-label').textContent = this.checked ? 'Ativado (reproduzem menos 0.16x, vivem 2.2x, -55% energia)' : 'Desativado'; document.getElementById('world-eco-longevity-label').style.color = this.checked ? 'var(--accent)' : 'var(--text-muted)';" />
+              <span id="world-eco-longevity-label" style="color:var(--text-muted);">Desativado</span>
+            </label>
+          </div>
+
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">
             <button type="button" class="btn btn-secondary btn-sm" onclick="applyWorldEvoPreset('sustainable')" style="border-color:var(--accent);color:var(--accent);">🟢 Equilíbrio Estável</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="applyWorldEvoPreset('eco-longevity')" style="border-color:#79c0ff;color:#79c0ff;">🐢 Econômico / Longevo</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="applyWorldEvoPreset('fast-evolution')">⚡ Evolução Acelerada</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="applyWorldEvoPreset('hardcore')">🦁 Mundo Selvagem</button>
           </div>
@@ -1340,6 +1350,13 @@
                 <button class="btn btn-secondary btn-sm" style="margin-top:10px;">Modo Selvagem</button>
               </div>
 
+              <div class="balance-preset-card" onclick="systemConsole.applyPreset('eco-longevity')">
+                <span class="preset-badge-icon">🐢</span>
+                <h4>Modo Econômico / Longevo (Poupa CPU)</h4>
+                <p>Animais se reproduzem bem menos (0.16x), vivem 2.2x mais e gastam 55% menos energia — mantendo o ecossistema estável com populações menores e processamento bem mais leve.</p>
+                <button class="btn btn-secondary btn-sm" style="margin-top:10px;">Ativar Modo Econômico</button>
+              </div>
+
               <div class="balance-preset-card" onclick="systemConsole.applyPreset('emergency-rescue')">
                 <span class="preset-badge-icon">🚑</span>
                 <h4>Socorro Ecológico Imediato</h4>
@@ -1363,6 +1380,15 @@
                   <input type="checkbox" id="setting-auto-homeostasis" onchange="systemConsole.applyBalanceSetting('autoHomeostasis', this.checked)" checked />
                 </div>
                 <p class="control-help">Mantém amortecedores ecológicos dinâmicos (impede que herbívoros exterminem 100% das raízes ou predadores matem presas sem parar).</p>
+              </div>
+
+              <!-- Modo Econômico / Longevo -->
+              <div class="balance-control-card">
+                <div class="control-header">
+                  <label class="control-title">🐢 Modo Econômico / Longevo</label>
+                  <input type="checkbox" id="setting-eco-longevity" onchange="systemConsole.toggleEcoLongevityMode(this.checked)" />
+                </div>
+                <p class="control-help">Animais se reproduzem menos (0.16x), vivem mais (2.2x) e gastam menos energia (0.45x), reduzindo o total de indivíduos ativos e poupando CPU.</p>
               </div>
 
               <!-- Banco de Sementes -->

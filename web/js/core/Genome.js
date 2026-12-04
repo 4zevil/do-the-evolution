@@ -133,13 +133,36 @@ export class Genome {
       { key: 'parentalCare', name: 'Cuidado Parental', threshold: 0.38 }
     ];
 
-    const dietMeatDiff = Math.abs((childGenes.diet?.meat ?? 0) - (founderGenes.diet?.meat ?? 0));
-    if (dietMeatDiff >= 0.28) {
-      const desc = (childGenes.diet?.meat ?? 0) > (founderGenes.diet?.meat ?? 0) ? 'Predador' : 'Herbívoro';
+    const childDiet = childGenes.diet || {};
+    const founderDiet = founderGenes.diet || {};
+    const dietMeatDiff = (childDiet.meat ?? 0) - (founderDiet.meat ?? 0);
+    const dietPlantDiff = (childDiet.plant ?? 0) - (founderDiet.plant ?? 0);
+    const dietCarcassDiff = (childDiet.carcass ?? 0) - (founderDiet.carcass ?? 0);
+
+    if (Math.abs(dietMeatDiff) >= 0.22) {
+      const desc = dietMeatDiff > 0 ? 'Predador' : 'Herbívoro';
       return {
         diverged: true,
         traitName: 'Dieta',
         desc,
+        ...Genome.createSpeciationMetadata(context, distance, threshold)
+      };
+    }
+
+    if (dietPlantDiff >= 0.24 && (childDiet.plant ?? 0) >= 0.30) {
+      return {
+        diverged: true,
+        traitName: 'Dieta',
+        desc: 'Herbívoro',
+        ...Genome.createSpeciationMetadata(context, distance, threshold)
+      };
+    }
+
+    if (dietCarcassDiff >= 0.22 && (childDiet.carcass ?? 0) >= 0.28) {
+      return {
+        diverged: true,
+        traitName: 'Dieta',
+        desc: 'Necrófago',
         ...Genome.createSpeciationMetadata(context, distance, threshold)
       };
     }
@@ -224,11 +247,33 @@ export class Genome {
     };
   }
 
-  static mutateAndNormalizeDiet(parentDiet) {
+  /**
+   * Muta e normaliza a dieta trófica, incorporando liberação ecológica (adaptive radiation)
+   * quando há um nicho vago abundante e pressão competitiva no nicho atual.
+   */
+  static mutateAndNormalizeDiet(parentDiet, mutMul = 1.0, nicheSignals = null) {
+    const spread = (0.14 + (nicheSignals?.hasVacantNiche ? 0.08 : 0.0)) * mutMul;
+    const half = spread * 0.5;
+
+    let meatBias = 0;
+    let plantBias = 0;
+    let carcassBias = 0;
+    if (nicheSignals) {
+      if (nicheSignals.vacantPredator && (parentDiet.meat ?? 0) < 0.55) {
+        meatBias = 0.045 * mutMul;
+      }
+      if (nicheSignals.vacantHerbivore && (parentDiet.plant ?? 0) < 0.55) {
+        plantBias = 0.055 * mutMul;
+      }
+      if (nicheSignals.vacantScavenger && (parentDiet.carcass ?? 0) < 0.45) {
+        carcassBias = 0.045 * mutMul;
+      }
+    }
+
     const newDiet = {
-      meat: Math.max(0.01, (parentDiet.meat ?? 0.33) + (Math.random() * 0.14 - 0.07)),
-      plant: Math.max(0.01, (parentDiet.plant ?? 0.33) + (Math.random() * 0.14 - 0.07)),
-      carcass: Math.max(0.01, (parentDiet.carcass ?? 0.33) + (Math.random() * 0.14 - 0.07))
+      meat: Math.max(0.01, (parentDiet.meat ?? 0.33) + (Math.random() * spread - half) + meatBias),
+      plant: Math.max(0.01, (parentDiet.plant ?? 0.33) + (Math.random() * spread - half) + plantBias),
+      carcass: Math.max(0.01, (parentDiet.carcass ?? 0.33) + (Math.random() * spread - half) + carcassBias)
     };
 
     const total = newDiet.meat + newDiet.plant + newDiet.carcass;

@@ -621,6 +621,7 @@ export class PreviewRenderer {
     };
 
     const WORLD_CONFIGS = {
+      temperate: { water: 0.04, fertile: 0.88, dry: 0.04, rocky: 0.04 },
       random: { water: 0.22, fertile: 0.38, dry: 0.22, rocky: 0.18 },
       islands: { water: 0.58, fertile: 0.28, dry: 0.08, rocky: 0.06 },
       savanna: { water: 0.06, fertile: 0.16, dry: 0.64, rocky: 0.14 },
@@ -629,7 +630,7 @@ export class PreviewRenderer {
       frozen: { water: 0.28, fertile: 0.05, dry: 0.07, rocky: 0.60 }
     };
 
-    const cfg = WORLD_CONFIGS[type] || WORLD_CONFIGS.random;
+    const cfg = WORLD_CONFIGS[type] || WORLD_CONFIGS.temperate;
     const biomes = Object.keys(cfg);
     const CELL = 12;
     const cols = Math.ceil(w / CELL);

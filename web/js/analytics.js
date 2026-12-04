@@ -408,6 +408,9 @@ class AnalyticsModal {
     const ctx = this.ctx;
     const W = this.canvas.width;
     const H = this.canvas.height;
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
     ctx.clearRect(0, 0, W, H);
 
     // Fundo quadriculado de laboratório
@@ -426,6 +429,7 @@ class AnalyticsModal {
     } else if (this.currentTab === 'genes') {
       this.renderGeneTrajectoryChart();
     }
+    ctx.restore();
   }
 
   // ── 1. RENDERIZADOR DA ÁRVORE FILOGENÉTICA (ANIMAIS + PLANTAS) ──
@@ -436,9 +440,13 @@ class AnalyticsModal {
 
     const catalog = (typeof engine !== 'undefined' && engine?.speciesCatalog) ? engine.speciesCatalog : [];
     if (catalog.length === 0) {
+      ctx.save();
       ctx.fillStyle = '#8b949e';
       ctx.font = '14px sans-serif';
-      ctx.fillText('Nenhuma espécie registrada ainda.', W / 2 - 100, H / 2);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Nenhuma espécie registrada ainda.', W / 2, H / 2);
+      ctx.restore();
       return;
     }
 
@@ -460,18 +468,57 @@ class AnalyticsModal {
     });
 
     if (filtered.length === 0) {
+      ctx.save();
       ctx.fillStyle = '#8b949e';
       ctx.font = '14px sans-serif';
-      ctx.fillText('Nenhuma espécie encontrada para este filtro.', W / 2 - 130, H / 2);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Nenhuma espécie encontrada para este filtro.', W / 2, H / 2);
+      ctx.restore();
       return;
     }
 
+    const nameFontSize = this.largeNames ? 15 : 13;
+    const metaFontSize = this.largeNames ? 11 : 10;
+    const traitFontSize = this.largeNames ? 11 : 10;
+    const circleR = 7;
+    const circleGap = 8;
+    const padX = 14;
+    const padY = 8;
+    const lineGap = 5;
+    const boxH = padY * 2 + nameFontSize + lineGap + metaFontSize;
+
     const nodeMap = new Map();
     filtered.forEach(sp => {
+      const alive = aliveCounts[sp.name] || 0;
+      const isExtinct = alive === 0;
+      const icon = sp.type === 'plant' ? '🌿 ' : '🦊 ';
+      const displayName = icon + sp.name;
+      const statusText = isExtinct ? '✖ Extinta' : `● ${alive} vivos`;
+      const metaText = `[G${sp.originGeneration ?? sp.generation ?? 1}] ${statusText}`;
+      const traitText = sp.divergentTrait ? `+${sp.divergentTrait}` : '';
+
+      ctx.font = `bold ${nameFontSize}px sans-serif`;
+      const nameW = ctx.measureText(displayName).width;
+      ctx.font = `${metaFontSize}px monospace`;
+      const metaW = ctx.measureText(metaText).width;
+      ctx.font = `bold ${traitFontSize}px monospace`;
+      const traitW = traitText ? ctx.measureText(traitText).width : 0;
+
+      const boxW = Math.ceil(Math.max(nameW, metaW)) + padX * 2 + 4;
+
       nodeMap.set(sp.name, {
         ...sp,
         children: [],
-        alive: aliveCounts[sp.name] || 0
+        alive,
+        isExtinct,
+        displayName,
+        metaText,
+        traitText,
+        traitW,
+        boxW,
+        boxH,
+        depth: 0
       });
     });
 
@@ -488,79 +535,134 @@ class AnalyticsModal {
       }
     });
 
-    // Layout hierárquico horizontal separado por reino (Animais em cima, Plantas embaixo)
-    const startX = 65;
-    const levelSpacing = this.largeNames ? 210 : 175;
-    const rowSpacing = this.largeNames
-      ? 48
-      : Math.min(44, Math.max(30, (H - 110) / Math.max(1, filtered.length)));
-    let currentY = 55;
+    // Atribui profundidade e calcula largura dinâmica por coluna para nunca sobrepor balões horizontalmente
+    const maxBoxSpanByDepth = [];
+    const maxTraitByDepth = [];
+    function assignDepth(node, depth) {
+      node.depth = depth;
+      const span = circleR + circleGap + node.boxW;
+      maxBoxSpanByDepth[depth] = Math.max(maxBoxSpanByDepth[depth] || 0, span);
+      if (depth > 0 && node.traitW > 0) {
+        maxTraitByDepth[depth - 1] = Math.max(maxTraitByDepth[depth - 1] || 0, node.traitW);
+      }
+      node.children.forEach(c => assignDepth(c, depth + 1));
+    }
+    animalRoots.forEach(r => assignDepth(r, 0));
+    plantRoots.forEach(r => assignDepth(r, 0));
 
-    function assignPositions(node, depth) {
-      node.x = startX + depth * levelSpacing;
+    const startX = 42;
+    const colX = [startX];
+    for (let d = 0; d < maxBoxSpanByDepth.length; d++) {
+      const traitSpace = maxTraitByDepth[d] ? maxTraitByDepth[d] + 34 : 0;
+      const branchGap = Math.max(this.largeNames ? 76 : 64, traitSpace + 24);
+      colX[d + 1] = colX[d] + maxBoxSpanByDepth[d] + branchGap;
+    }
+
+    // Espaçamento vertical generoso: sempre maior que boxH para manter balões bem separados
+    const minRowGap = this.largeNames ? 26 : 20;
+    const rowSpacing = Math.max(
+      boxH + minRowGap,
+      Math.min(84, (H - 120) / Math.max(1, filtered.length))
+    );
+    const rootExtraGap = 14;
+    let currentY = 64;
+
+    function assignPositions(node) {
+      node.x = colX[node.depth];
+      node.boxX = node.x + circleR + circleGap;
+      node.boxRight = node.boxX + node.boxW;
       if (node.children.length === 0) {
         node.y = currentY;
         currentY += rowSpacing;
       } else {
-        node.children.forEach(c => assignPositions(c, depth + 1));
+        node.children.forEach(c => assignPositions(c));
         const firstY = node.children[0].y;
         const lastY = node.children[node.children.length - 1].y;
         node.y = (firstY + lastY) / 2;
       }
     }
 
-    const animalStartY = currentY;
-    animalRoots.forEach(r => assignPositions(r, 0));
-    const animalEndY = currentY;
+    function getTreeBoundsY(roots) {
+      let minY = Infinity;
+      let maxY = -Infinity;
+      function walk(n) {
+        minY = Math.min(minY, n.y - n.boxH / 2);
+        maxY = Math.max(maxY, n.y + n.boxH / 2);
+        n.children.forEach(walk);
+      }
+      roots.forEach(walk);
+      return { minY, maxY };
+    }
+
+    animalRoots.forEach((r, idx) => {
+      if (idx > 0) currentY += rootExtraGap;
+      assignPositions(r);
+    });
+    const animalBounds = animalRoots.length > 0 ? getTreeBoundsY(animalRoots) : null;
 
     if (animalRoots.length > 0 && plantRoots.length > 0) {
-      currentY += 32; // Espaço divisório entre Reino Animal e Reino Vegetal
+      currentY += 46; // Espaço divisório amplo entre Reino Animal e Reino Vegetal
     }
-    const plantStartY = currentY;
-    plantRoots.forEach(r => assignPositions(r, 0));
+    plantRoots.forEach((r, idx) => {
+      if (idx > 0) currentY += rootExtraGap;
+      assignPositions(r);
+    });
+    const plantBounds = plantRoots.length > 0 ? getTreeBoundsY(plantRoots) : null;
+
+    let maxTreeRight = W - 20;
+    nodeMap.forEach(n => {
+      maxTreeRight = Math.max(maxTreeRight, n.boxRight + 24);
+    });
 
     ctx.save();
     ctx.translate(this.phyloPanX, this.phyloPanY);
     ctx.scale(this.phyloZoom, this.phyloZoom);
+    ctx.textAlign = 'left';
 
     // Cabeçalhos de Reino
-    if (animalRoots.length > 0 && this.phyloFilter === 'all') {
+    if (animalBounds && this.phyloFilter === 'all') {
       ctx.fillStyle = '#58a6ff';
       ctx.font = 'bold 11px sans-serif';
-      ctx.fillText('🦊 REINO ANIMAL', 18, animalStartY - 26);
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('🦊 REINO ANIMAL', 18, animalBounds.minY - 12);
     }
-    if (plantRoots.length > 0 && this.phyloFilter === 'all') {
-      if (animalRoots.length > 0) {
+    if (plantBounds && this.phyloFilter === 'all') {
+      if (animalBounds) {
+        const dividerY = (animalBounds.maxY + plantBounds.minY - 24) / 2;
         ctx.strokeStyle = 'rgba(255,255,255,0.10)';
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
-        ctx.moveTo(18, animalEndY + 4);
-        ctx.lineTo(W - 20, animalEndY + 4);
+        ctx.moveTo(18, dividerY);
+        ctx.lineTo(maxTreeRight, dividerY);
         ctx.stroke();
         ctx.setLineDash([]);
       }
       ctx.fillStyle = '#3fb950';
       ctx.font = 'bold 11px sans-serif';
-      ctx.fillText('🌿 REINO VEGETAL', 18, plantStartY - 22);
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('🌿 REINO VEGETAL', 18, plantBounds.minY - 12);
     }
 
-    // Desenha os links ortogonais de ramificação cladística
+    // Desenha os links ortogonais saindo da borda direita do balão pai até o círculo do filho
     function drawLinks(node) {
+      const elbowX = node.boxRight + 18;
       node.children.forEach(child => {
         ctx.save();
         ctx.strokeStyle = child.alive > 0 ? child.color : '#484f58';
         ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.moveTo(node.x, node.y);
-        ctx.lineTo(node.x + 34, node.y);
-        ctx.lineTo(node.x + 34, child.y);
-        ctx.lineTo(child.x, child.y);
+        ctx.moveTo(node.boxRight, node.y);
+        ctx.lineTo(elbowX, node.y);
+        ctx.lineTo(elbowX, child.y);
+        ctx.lineTo(child.x - circleR, child.y);
         ctx.stroke();
 
-        if (child.divergentTrait) {
+        if (child.traitText) {
           ctx.fillStyle = '#d2a8ff';
-          ctx.font = 'bold 10px monospace';
-          ctx.fillText(`+${child.divergentTrait}`, node.x + 40, child.y - 6);
+          ctx.font = `bold ${traitFontSize}px monospace`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(child.traitText, elbowX + 8, child.y - 6);
         }
         ctx.restore();
         drawLinks(child);
@@ -570,55 +672,43 @@ class AnalyticsModal {
     animalRoots.forEach(r => drawLinks(r));
     plantRoots.forEach(r => drawLinks(r));
 
-    const nameFontSize = this.largeNames ? 15 : 13;
-    const metaFontSize = this.largeNames ? 11 : 10;
-
-    // Desenha os nós e placas de identificação de alta legibilidade
+    // Desenha os nós e placas de identificação com texto centralizado dentro de cada balão
     nodeMap.forEach(node => {
       ctx.save();
-      const isExtinct = node.alive === 0;
-      const icon = node.type === 'plant' ? '🌿 ' : '🦊 ';
-      const displayName = icon + node.name;
-      const statusText = isExtinct ? '✖ Extinta' : `● ${node.alive} vivos`;
-      const metaText = `[G${node.generation || 1}] ${statusText}`;
+      const { isExtinct, displayName, metaText, boxX, boxW } = node;
+      const boxY = node.y - boxH / 2;
 
       // Círculo do Nó
       ctx.fillStyle = isExtinct ? '#21262d' : node.color;
       ctx.strokeStyle = isExtinct ? '#484f58' : '#ffffff';
       ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(node.x, node.y, 8, 0, Math.PI * 2);
+      ctx.arc(node.x, node.y, circleR, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Mede texto para desenhar fundo (pill) de alto contraste
-      ctx.font = `bold ${nameFontSize}px sans-serif`;
-      const nameW = ctx.measureText(displayName).width;
-      ctx.font = `${metaFontSize}px monospace`;
-      const metaW = ctx.measureText(metaText).width;
-      const boxW = Math.max(nameW, metaW) + 16;
-      const boxH = nameFontSize + metaFontSize + 10;
-      const boxX = node.x + 12;
-      const boxY = node.y - boxH / 2;
-
-      ctx.fillStyle = isExtinct ? 'rgba(22, 27, 34, 0.85)' : 'rgba(13, 17, 23, 0.92)';
-      ctx.strokeStyle = isExtinct ? 'rgba(139, 148, 158, 0.3)' : node.color;
-      ctx.lineWidth = 1.2;
+      // Balão de identificação
+      ctx.fillStyle = isExtinct ? 'rgba(22, 27, 34, 0.90)' : 'rgba(13, 17, 23, 0.94)';
+      ctx.strokeStyle = isExtinct ? 'rgba(139, 148, 158, 0.35)' : node.color;
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(boxX, boxY, boxW, boxH, 6);
+      if (ctx.roundRect) ctx.roundRect(boxX, boxY, boxW, boxH, 7);
       else ctx.rect(boxX, boxY, boxW, boxH);
       ctx.fill();
       ctx.stroke();
 
-      // Nome da Espécie (nítido)
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+
+      // Nome da Espécie dentro do balão
       ctx.font = `bold ${nameFontSize}px sans-serif`;
       ctx.fillStyle = isExtinct ? '#b1bac4' : '#ffffff';
-      ctx.fillText(displayName, boxX + 8, boxY + nameFontSize + 2);
+      ctx.fillText(displayName, boxX + padX, boxY + padY + nameFontSize / 2);
 
-      // Metadados (Geração & População)
+      // Metadados (Geração & População) dentro do balão
       ctx.font = `${metaFontSize}px monospace`;
       ctx.fillStyle = isExtinct ? '#f78166' : node.color;
-      ctx.fillText(metaText, boxX + 8, boxY + nameFontSize + metaFontSize + 5);
+      ctx.fillText(metaText, boxX + padX, boxY + padY + nameFontSize + lineGap + metaFontSize / 2);
 
       ctx.restore();
     });
@@ -626,9 +716,13 @@ class AnalyticsModal {
     ctx.restore();
 
     // Dica de navegação discreta no rodapé
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = 'rgba(139, 148, 158, 0.75)';
     ctx.font = '10px sans-serif';
     ctx.fillText('Arraste para mover a árvore • Roda do mouse para zoom', 14, H - 10);
+    ctx.restore();
   }
 
   // ── 2. RENDERIZADOR DO GRÁFICO POPULACIONAL (LOTKA-VOLTERRA) ──

@@ -12,11 +12,35 @@ export class EcologyManager {
       autoHomeostasis: true,
       seedBankRate: 0.14,
       grazingResilience: 0.85,
-      predatorSatietyThreshold: 0.65,
+      predatorSatietyThreshold: 0.72,
       fleePerceptionFactor: 1.0,
       mutationRateMultiplier: 1.0,
-      vegetativeSpreading: true
+      vegetativeSpreading: true,
+      ecoLongevityMode: false,
+      reproductionMultiplier: 1.0,
+      lifespanMultiplier: 1.0,
+      metabolismMultiplier: 1.0
     };
+  }
+
+  /**
+   * Alterna o modo Econômico/Longevo (menor reprodução, maior longevidade, menor gasto energético),
+   * mantendo o ecossistema com populações enxutas e menor custo de CPU.
+   * @param {boolean} enabled
+   */
+  setEcoLongevityMode(enabled) {
+    if (!this.engine.equilibriumSettings) this.initEquilibriumSettings();
+    const cfg = this.engine.equilibriumSettings;
+    cfg.ecoLongevityMode = Boolean(enabled);
+    if (cfg.ecoLongevityMode) {
+      cfg.reproductionMultiplier = 0.16;
+      cfg.lifespanMultiplier = 2.20;
+      cfg.metabolismMultiplier = 0.45;
+    } else {
+      cfg.reproductionMultiplier = 1.0;
+      cfg.lifespanMultiplier = 1.0;
+      cfg.metabolismMultiplier = 1.0;
+    }
   }
 
   performEmergencyEcologicalRescue() {

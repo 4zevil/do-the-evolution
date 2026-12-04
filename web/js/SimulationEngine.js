@@ -114,6 +114,7 @@ export class SimulationEngine {
   shiftClimate(d) { return this.climate.shift(d); }
 
   initEquilibriumSettings() { return this.ecology.initEquilibriumSettings(); }
+  setEcoLongevityMode(enabled) { return this.ecology.setEcoLongevityMode(enabled); }
   performEmergencyEcologicalRescue() { return this.ecology.performEmergencyEcologicalRescue(); }
   handleExtinction() { return this.ecology.handleExtinction(); }
   reinjectPioneers(count) { return this.ecology.reinjectPioneers(count); }
@@ -693,6 +694,7 @@ export class SimulationEngine {
     }
 
     // 3. VEGETAIS (POO) — já envia a GridCell atual para cálculo de Liebig
+    let effectivePlantBiomass = 0;
     for (let idx = this.plants.length - 1; idx >= 0; idx--) {
       const plant = this.plants[idx];
       if (!plant) { this.plants.splice(idx, 1); continue; }
@@ -700,8 +702,35 @@ export class SimulationEngine {
       plant.tick(curSeason, cell, this.plantMetrics, this);
       if (!plant.alive) {
         this.plants.splice(idx, 1);
+      } else {
+        effectivePlantBiomass += Math.max(0.1, plant.growth ?? 0.35);
       }
     }
+    this._effectivePlantBiomass = effectivePlantBiomass;
+
+    // 3.2 SINAIS DE NICHO VAGO (Radiação Adaptativa / Liberação Ecológica)
+    let predSpecialists = 0;
+    let herbSpecialists = 0;
+    let scavSpecialists = 0;
+    for (let i = 0; i < this.animals.length; i++) {
+      const d = this.animals[i].genes?.diet;
+      if (!d) continue;
+      if ((d.meat ?? 0) >= 0.35) predSpecialists++;
+      if ((d.plant ?? 0) >= 0.40) herbSpecialists++;
+      if ((d.carcass ?? 0) >= 0.25) scavSpecialists++;
+    }
+    const vacantPredator = (predSpecialists === 0 && herbSpecialists >= 16) || (herbSpecialists / Math.max(1, predSpecialists) >= 22 && herbSpecialists >= 28);
+    const vacantHerbivore = (herbSpecialists === 0 && effectivePlantBiomass >= 18) || (effectivePlantBiomass >= 30 && herbSpecialists <= 2);
+    const vacantScavenger = (scavSpecialists === 0 && this.carcasses.length >= 6);
+    this._nicheSignals = {
+      predSpecialists,
+      herbSpecialists,
+      scavSpecialists,
+      vacantPredator,
+      vacantHerbivore,
+      vacantScavenger,
+      hasVacantNiche: vacantPredator || vacantHerbivore || vacantScavenger
+    };
 
     // 3.1 BANCO DE SEMENTES NO SOLO
     const targetPlantCap = this.gridCols * this.gridRows * 0.48;

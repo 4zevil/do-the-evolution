@@ -7,6 +7,14 @@ import { Plant } from '../entities/Plant.js';
 import { Animal } from '../entities/Animal.js';
 
 export const WORLD_GENERATION_PRESETS = {
+  temperate: {
+    uniform: true,
+    latStrength: 0.08,
+    heatBias: 0.0,
+    moistBias: 0.08,
+    waterThreshold: -0.54,
+    rockyThreshold: 0.68
+  },
   random: {
     latStrength: 1.0,
     heatBias: 0.0,
@@ -15,39 +23,39 @@ export const WORLD_GENERATION_PRESETS = {
     rockyThreshold: 0.62
   },
   islands: {
-    latStrength: 0.85,
-    heatBias: 0.05,
-    moistBias: 0.22,
-    waterThreshold: 0.04,
-    rockyThreshold: 0.68
+    latStrength: 0.40,
+    heatBias: 0.10,
+    moistBias: 0.25,
+    waterThreshold: 0.02,
+    rockyThreshold: 0.70
   },
   savanna: {
-    latStrength: 0.55,
-    heatBias: 0.38,
-    moistBias: -0.10,
-    waterThreshold: -0.52,
+    latStrength: 0.30,
+    heatBias: 0.42,
+    moistBias: -0.12,
+    waterThreshold: -0.58,
     rockyThreshold: 0.62
   },
   fertile: {
-    latStrength: 0.50,
-    heatBias: 0.0,
+    latStrength: 0.25,
+    heatBias: 0.08,
     moistBias: 0.28,
-    waterThreshold: -0.40,
-    rockyThreshold: 0.68
+    waterThreshold: -0.45,
+    rockyThreshold: 0.72
   },
   desert: {
-    latStrength: 0.45,
-    heatBias: 0.68,
-    moistBias: -0.35,
-    waterThreshold: -0.66,
-    rockyThreshold: 0.52
+    latStrength: 0.25,
+    heatBias: 0.72,
+    moistBias: -0.38,
+    waterThreshold: -0.72,
+    rockyThreshold: 0.54
   },
   frozen: {
-    latStrength: 0.55,
-    heatBias: -0.68,
+    latStrength: 0.25,
+    heatBias: -0.72,
     moistBias: 0.05,
-    waterThreshold: -0.46,
-    rockyThreshold: 0.54
+    waterThreshold: -0.50,
+    rockyThreshold: 0.58
   }
 };
 
@@ -71,7 +79,7 @@ export class WorldGenerator {
         rockyThreshold: 0.72
       };
     }
-    return WORLD_GENERATION_PRESETS.random;
+    return WORLD_GENERATION_PRESETS.temperate;
   }
 
   _createNoiseSeeds() {
@@ -155,20 +163,22 @@ export class WorldGenerator {
     const normX = cols > 1 ? (c + 0.5) / cols : 0.5;
     const edgeProximity = Math.max(polarDistance, Math.abs(normX - 0.5) * 2.0);
     const borderBoost = 0.08 + 0.14 * edgeProximity;
-    const thermalPerturb =
+    const noiseScale = preset.uniform ? 0.28 : 1.0;
+    const thermalPerturb = (
       macroTempNoise * 0.24 +
       microPocketNoise * (0.14 + borderBoost * 0.5) +
-      harmonicMicro * 0.08;
+      harmonicMicro * 0.08
+    ) * noiseScale;
 
     const regionalHeat = latThermal + preset.heatBias + thermalPerturb;
 
     // 3. Umidade regional e elevação/hidrologia 2D
     const moistMacro = this.fbm2D(c * 0.15, r * 0.15, seeds.moist, 3);
     const moistDetail = this.fbm2D(c * 0.36, r * 0.36, seeds.moist + 97, 2);
-    const latDryness = Math.max(0, 0.25 - polarDistance) * 0.35;
+    const latDryness = preset.uniform ? 0.0 : Math.max(0, 0.25 - polarDistance) * 0.35;
     const regionalMoisture = Math.max(
       0.05,
-      Math.min(1.0, 0.52 + moistMacro * 0.38 + moistDetail * 0.14 + preset.moistBias - latDryness)
+      Math.min(1.0, 0.56 + (moistMacro * 0.38 + moistDetail * 0.14) * noiseScale + preset.moistBias - latDryness)
     );
 
     const elevMacro = this.fbm2D(c * 0.17, r * 0.17, seeds.elev, 3);
@@ -184,6 +194,8 @@ export class WorldGenerator {
       chosenBiome = 'water';
     } else if (elevationNoise > preset.rockyThreshold) {
       chosenBiome = 'rocky';
+    } else if (preset.uniform) {
+      chosenBiome = 'temperate';
     } else if (regionalHeat < -0.34) {
       if (regionalHeat > -0.40 && regionalMoisture > 0.82 && waterNoise < preset.waterThreshold + 0.14) {
         chosenBiome = 'wetland';
@@ -285,14 +297,15 @@ export class WorldGenerator {
         } = this._resolveCellBiome(r, c, rows, cols, preset, seeds);
 
         const profile = GridCell.resolveBiomeProfile(chosenBiome);
-        const localTempMicro = Math.max(
-          -0.08,
-          Math.min(0.08, latThermal * 0.08 + microPocketNoise * 0.04)
-        );
+        const localTempMicro = preset.uniform
+          ? Math.max(-0.03, Math.min(0.03, latThermal * 0.03 + microPocketNoise * 0.02))
+          : Math.max(-0.08, Math.min(0.08, latThermal * 0.08 + microPocketNoise * 0.04));
         const localTempOffset = parseFloat((profile.localTempOffset + localTempMicro).toFixed(3));
         const initialNitrogen = chosenBiome === 'water'
           ? 0
-          : parseFloat((profile.fertilityCap * (0.50 + Math.random() * 0.40)).toFixed(2));
+          : (preset.uniform
+            ? parseFloat((profile.fertilityCap * (0.64 + Math.random() * 0.12)).toFixed(2))
+            : parseFloat((profile.fertilityCap * (0.50 + Math.random() * 0.40)).toFixed(2)));
         const initialMoisture = chosenBiome === 'water'
           ? 1.0
           : parseFloat(Math.max(0.10, Math.min(1.0, profile.baseMoisture * 0.7 + regionalMoisture * 0.3)).toFixed(3));
@@ -418,17 +431,76 @@ export class WorldGenerator {
     return plant;
   }
 
+  /**
+   * Retorna células alcançáveis no mesmo tipo de terreno a partir de um ponto (BFS leve na grade).
+   */
+  _getReachableTerrainKeys(startX, startY, isAquatic) {
+    const engine = this.engine;
+    const rows = engine.gridRows;
+    const cols = engine.gridCols;
+    const sr = Math.max(0, Math.min(rows - 1, Math.floor(startY / engine.cellSize)));
+    const sc = Math.max(0, Math.min(cols - 1, Math.floor(startX / engine.cellSize)));
+    const visited = new Set();
+    const startCell = engine.grid[sr]?.[sc];
+    if (!startCell) return visited;
+
+    const matches = (cell) => isAquatic ? (cell.biome === 'water') : (cell.biome !== 'water');
+    if (!matches(startCell)) return visited;
+
+    const queue = [[sr, sc]];
+    visited.add(sr * cols + sc);
+    let head = 0;
+
+    while (head < queue.length) {
+      const [r, c] = queue[head++];
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (let i = 0; i < dirs.length; i++) {
+        const nr = r + dirs[i][0];
+        const nc = c + dirs[i][1];
+        if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
+        const key = nr * cols + nc;
+        if (visited.has(key)) continue;
+        if (matches(engine.grid[nr][nc])) {
+          visited.add(key);
+          queue.push([nr, nc]);
+        }
+      }
+    }
+    return visited;
+  }
+
+  _countMatchingNeighbors(r, c, isAquatic) {
+    const engine = this.engine;
+    let count = 0;
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const cell = engine.grid[r + dr]?.[c + dc];
+        if (!cell) continue;
+        const isWater = cell.biome === 'water';
+        if (isAquatic ? isWater : !isWater) count++;
+      }
+    }
+    return count;
+  }
+
   spawnSpeciesInClusters(name, genes, customImages, count, clusterCount = 3) {
     const engine = this.engine;
     const isAquatic = (genes?.aquatic ?? 0.15) > 0.65;
+    const isCarnivore = (genes?.diet?.meat || 0) > 0.45;
+    const cols = engine.gridCols;
     const validCells = [];
+
     for (let r = 0; r < engine.gridRows; r++) {
-      for (let c = 0; c < engine.gridCols; c++) {
+      for (let c = 0; c < cols; c++) {
         const isWater = engine.grid[r][c].biome === 'water';
         if (isAquatic ? isWater : !isWater) {
           validCells.push({
+            r, c,
+            key: r * cols + c,
             x: (c + 0.5) * engine.cellSize,
-            y: (r + 0.5) * engine.cellSize
+            y: (r + 0.5) * engine.cellSize,
+            neighbors: this._countMatchingNeighbors(r, c, isAquatic)
           });
         }
       }
@@ -436,11 +508,14 @@ export class WorldGenerator {
 
     if (validCells.length === 0 && isAquatic) {
       for (let r = 0; r < engine.gridRows; r++) {
-        for (let c = 0; c < engine.gridCols; c++) {
+        for (let c = 0; c < cols; c++) {
           if (engine.grid[r][c].biome !== 'water') {
             validCells.push({
+              r, c,
+              key: r * cols + c,
               x: (c + 0.5) * engine.cellSize,
-              y: (r + 0.5) * engine.cellSize
+              y: (r + 0.5) * engine.cellSize,
+              neighbors: this._countMatchingNeighbors(r, c, false)
             });
           }
         }
@@ -450,29 +525,93 @@ export class WorldGenerator {
     if (validCells.length === 0) return;
 
     engine.spawnGroupCenters ??= [];
-    const mapW = engine.canvas?.width ?? (engine.gridCols * engine.cellSize);
+    engine.preySpawnCenters ??= [];
+    const mapW = engine.canvas?.width ?? (cols * engine.cellSize);
     const mapH = engine.canvas?.height ?? (engine.gridRows * engine.cellSize);
     const minCenterDist = Math.max(120, Math.min(mapW, mapH) * 0.28);
     const centers = [];
     const actualClusters = Math.min(clusterCount, Math.max(1, Math.floor(count / 2)));
 
-    for (let k = 0; k < actualClusters; k++) {
-      let chosen = null, maxDistToOthers = -1;
-      for (let attempt = 0; attempt < 30; attempt++) {
-        const candidate = validCells[Math.floor(Math.random() * validCells.length)];
-        let minDist = Infinity;
-        const allExisting = [...engine.spawnGroupCenters, ...centers];
-        allExisting.forEach(existing => {
-          const d = Math.hypot(candidate.x - existing.x, candidate.y - existing.y);
-          if (d < minDist) minDist = d;
-        });
+    if (isCarnivore && engine.preySpawnCenters.length > 0) {
+      // Posiciona matilhas em terreno conectado às presas, dentro de um anel de forrageio seguro
+      // (longe o suficiente para não gerar spawn-kill imediato, perto o bastante para detectar presas antes de definhar)
+      const viewDist = (45 + (genes?.perception ?? 0.7) * 130) * 1.4;
+      const minPreyDist = Math.max(engine.cellSize * 3.5, 90);
+      const maxPreyDist = Math.max(minPreyDist + 45, Math.min(viewDist * 0.92, 195));
+      const idealPreyDist = (minPreyDist + maxPreyDist) * 0.5;
 
-        if (minDist >= minCenterDist) { chosen = candidate; break; }
-        if (minDist > maxDistToOthers) { maxDistToOthers = minDist; chosen = candidate; }
+      const preyPools = engine.preySpawnCenters.map(pc => ({
+        center: pc,
+        reachable: this._getReachableTerrainKeys(pc.x, pc.y, isAquatic)
+      }));
+
+      for (let k = 0; k < actualClusters; k++) {
+        const preyPool = preyPools[k % preyPools.length];
+        const reachableCells = validCells.filter(vc => preyPool.reachable.has(vc.key));
+        const candidatePool = reachableCells.length > 0 ? reachableCells : validCells;
+
+        let bestCell = null;
+        let bestScore = -Infinity;
+
+        for (let i = 0; i < candidatePool.length; i++) {
+          const cand = candidatePool[i];
+          let nearestPreyDist = Infinity;
+          for (let j = 0; j < engine.preySpawnCenters.length; j++) {
+            const pc = engine.preySpawnCenters[j];
+            const d = Math.hypot(cand.x - pc.x, cand.y - pc.y);
+            if (d < nearestPreyDist) nearestPreyDist = d;
+          }
+
+          // Prefere distância dentro do anel [minPreyDist, maxPreyDist]
+          let distScore;
+          if (nearestPreyDist < minPreyDist) {
+            distScore = -200 - (minPreyDist - nearestPreyDist) * 3;
+          } else if (nearestPreyDist > maxPreyDist) {
+            distScore = -Math.abs(nearestPreyDist - maxPreyDist) * 1.5;
+          } else {
+            distScore = 120 - Math.abs(nearestPreyDist - idealPreyDist);
+          }
+
+          // Separação moderada entre matilhas diferentes
+          let packSepBonus = 0;
+          for (let j = 0; j < centers.length; j++) {
+            const dp = Math.hypot(cand.x - centers[j].x, cand.y - centers[j].y);
+            packSepBonus += Math.min(90, dp) * 0.25;
+          }
+
+          const terrainBonus = cand.neighbors * 8;
+          const score = distScore + packSepBonus + terrainBonus + Math.random() * 6;
+          if (score > bestScore) {
+            bestScore = score;
+            bestCell = cand;
+          }
+        }
+
+        const finalCenter = bestCell || candidatePool[0];
+        centers.push(finalCenter);
+        engine.spawnGroupCenters.push(finalCenter);
       }
-      const finalCenter = chosen || validCells[Math.floor(Math.random() * validCells.length)];
-      centers.push(finalCenter);
-      engine.spawnGroupCenters.push(finalCenter);
+    } else {
+      for (let k = 0; k < actualClusters; k++) {
+        let chosen = null, maxDistToOthers = -1;
+        for (let attempt = 0; attempt < 30; attempt++) {
+          const candidate = validCells[Math.floor(Math.random() * validCells.length)];
+          if (candidate.neighbors < 2 && attempt < 20) continue;
+          let minDist = Infinity;
+          const allExisting = [...engine.spawnGroupCenters, ...centers];
+          allExisting.forEach(existing => {
+            const d = Math.hypot(candidate.x - existing.x, candidate.y - existing.y);
+            if (d < minDist) minDist = d;
+          });
+
+          if (minDist >= minCenterDist) { chosen = candidate; break; }
+          if (minDist > maxDistToOthers) { maxDistToOthers = minDist; chosen = candidate; }
+        }
+        const finalCenter = chosen || validCells[Math.floor(Math.random() * validCells.length)];
+        centers.push(finalCenter);
+        engine.spawnGroupCenters.push(finalCenter);
+        if (!isCarnivore) engine.preySpawnCenters.push(finalCenter);
+      }
     }
 
     const basePerCluster = Math.floor(count / centers.length);
@@ -481,10 +620,23 @@ export class WorldGenerator {
     centers.forEach((center, idx) => {
       const clusterSize = basePerCluster + (idx < remainder ? 1 : 0);
       for (let i = 0; i < clusterSize; i++) {
-        const angle = Math.random() * Math.PI * 2;
-        const radius = Math.random() * 45;
-        const targetX = Math.max(15, Math.min((engine.gridCols * engine.cellSize) - 15, center.x + Math.cos(angle) * radius));
-        const targetY = Math.max(15, Math.min((engine.gridRows * engine.cellSize) - 15, center.y + Math.sin(angle) * radius));
+        let targetX = center.x;
+        let targetY = center.y;
+        const scatterR = isCarnivore ? 28 : 42;
+        for (let tries = 0; tries < 8; tries++) {
+          const angle = Math.random() * Math.PI * 2;
+          const radius = Math.random() * scatterR;
+          const candX = Math.max(15, Math.min((cols * engine.cellSize) - 15, center.x + Math.cos(angle) * radius));
+          const candY = Math.max(15, Math.min((engine.gridRows * engine.cellSize) - 15, center.y + Math.sin(angle) * radius));
+          const cr = Math.max(0, Math.min(engine.gridRows - 1, Math.floor(candY / engine.cellSize)));
+          const cc = Math.max(0, Math.min(cols - 1, Math.floor(candX / engine.cellSize)));
+          const cellWater = engine.grid[cr]?.[cc]?.biome === 'water';
+          if (isAquatic ? cellWater : !cellWater) {
+            targetX = candX;
+            targetY = candY;
+            break;
+          }
+        }
         this.spawnAnimal(name, genes, customImages, targetX, targetY);
       }
     });
@@ -495,13 +647,20 @@ export class WorldGenerator {
     engine.animals = [];
     engine.carcasses = [];
     engine.spawnGroupCenters = [];
+    engine.preySpawnCenters = [];
     const speciesList = engine.worldConfig?.speciesCounts?.animals;
 
     if (speciesList && speciesList.length > 0) {
-      speciesList.forEach(sp => {
+      // Garante que presas (herbívoros/onívoros) spawnem antes para carnívoros orbitarem áreas com comida
+      const ordered = [...speciesList].sort((a, b) => {
+        const aCarn = (a.genes?.diet?.meat || 0) > 0.45 ? 1 : 0;
+        const bCarn = (b.genes?.diet?.meat || 0) > 0.45 ? 1 : 0;
+        return aCarn - bCarn;
+      });
+      ordered.forEach(sp => {
         const n = sp.count || 6;
         const isCarnivore = (sp.genes?.diet?.meat || 0) > 0.45;
-        const clusters = isCarnivore ? Math.max(1, Math.round(n / 3)) : Math.max(2, Math.round(n / 6));
+        const clusters = isCarnivore ? Math.max(1, Math.min(3, Math.round(n / 3))) : Math.max(2, Math.round(n / 6));
         this.spawnSpeciesInClusters(sp.name, sp.genes, sp.customImages || {}, n, clusters);
       });
       return;
@@ -600,6 +759,8 @@ export class WorldGenerator {
       animal.age = Math.floor(Math.random() * 260);
       animal.syncGrowthWithExternalAge();
       animal.updateLifeStage();
+      animal.energy = animal.maxEnergy * (0.80 + Math.random() * 0.14);
+      animal.stamina = animal.maxStamina;
     }
     engine.animals.push(animal);
     return animal;
