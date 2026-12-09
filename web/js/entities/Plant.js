@@ -206,6 +206,7 @@ export class Plant extends Organism {
       let childSpeciesName = baseName;
 
       if (speciation.diverged) {
+        Genome.applyPlantSpeciationBoost(childGenes, founderGenes, speciation);
         childSpeciesName = `${rootName} ${speciation.desc}`;
         if (childSpeciesName === baseName) {
           childSpeciesName = `${rootName} ${speciation.desc} II`;

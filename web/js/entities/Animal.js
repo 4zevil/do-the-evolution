@@ -471,6 +471,7 @@ export class Animal extends Organism {
           let childSpeciesName = baseName;
 
           if (speciation.diverged) {
+            Genome.applyPlantSpeciationBoost(this.carriedSeed.genes, founderGenes, speciation);
             childSpeciesName = rootName + ' ' + speciation.desc;
             if (childSpeciesName === baseName) {
               childSpeciesName = `${rootName} ${speciation.desc} II`;
@@ -824,6 +825,7 @@ export class Animal extends Organism {
       let finalSpeciesName = baseSpecies;
 
       if (speciationCheck.diverged) {
+        Genome.applyAnimalSpeciationBoost(childGenes, founderGenes, speciationCheck);
         finalSpeciesName = `${rootName} ${speciationCheck.desc}`;
         if (finalSpeciesName === baseSpecies) {
           finalSpeciesName = `${rootName} ${speciationCheck.desc} II`;

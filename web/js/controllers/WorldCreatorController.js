@@ -56,7 +56,7 @@ export const WORLD_BIOMES = [
 export const STARTER_ANIMALS = [
   {
     id: 'starter_rabbit',
-    name: 'Coelho Veloz',
+    name: 'Coelho',
     isStarter: true,
     thumbnail: null,
     defaultCount: 20,
@@ -80,13 +80,13 @@ export const STARTER_ANIMALS = [
   },
   {
     id: 'starter_wolf',
-    name: 'Lobo da Matilha',
+    name: 'Lobo ',
     isStarter: true,
     thumbnail: null,
     defaultCount: 6,
     genes: {
       size: 0.65,
-      diet: { meat: 0.85, plant: 0.05, carcass: 0.10 },
+      diet: { meat: 1, plant: 0.0, carcass: 0.0 },
       speed: 0.82,
       perception: 0.85,
       gestation: 0.45,

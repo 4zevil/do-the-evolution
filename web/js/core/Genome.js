@@ -144,6 +144,8 @@ export class Genome {
       return {
         diverged: true,
         traitName: 'Dieta',
+        traitKey: 'diet.meat',
+        direction: dietMeatDiff > 0 ? 1 : -1,
         desc,
         ...Genome.createSpeciationMetadata(context, distance, threshold)
       };
@@ -153,6 +155,8 @@ export class Genome {
       return {
         diverged: true,
         traitName: 'Dieta',
+        traitKey: 'diet.plant',
+        direction: 1,
         desc: 'Herbívoro',
         ...Genome.createSpeciationMetadata(context, distance, threshold)
       };
@@ -162,6 +166,8 @@ export class Genome {
       return {
         diverged: true,
         traitName: 'Dieta',
+        traitKey: 'diet.carcass',
+        direction: 1,
         desc: 'Necrófago',
         ...Genome.createSpeciationMetadata(context, distance, threshold)
       };
@@ -170,8 +176,8 @@ export class Genome {
     for (const t of traits) {
       const valChild = childGenes[t.key] ?? 0;
       const valFounder = founderGenes[t.key] ?? 0;
-      const diff = Math.abs(valChild - valFounder);
-      if (diff >= t.threshold) {
+      const diff = valChild - valFounder;
+      if (Math.abs(diff) >= t.threshold) {
         let desc = valChild > valFounder ? 'Superior' : 'Reduzido';
         if (t.key === 'size') desc = valChild > valFounder ? 'Gigante' : 'Pigmeu';
         if (t.key === 'thermal') desc = valChild > valFounder ? 'Tropical' : 'Polar';
@@ -182,6 +188,8 @@ export class Genome {
         return {
           diverged: true,
           traitName: t.name,
+          traitKey: t.key,
+          direction: diff >= 0 ? 1 : -1,
           desc,
           ...Genome.createSpeciationMetadata(context, distance, threshold)
         };
@@ -193,6 +201,8 @@ export class Genome {
       return {
         diverged: true,
         traitName: 'Genoma Geral',
+        traitKey: 'general',
+        direction: 1,
         desc,
         ...Genome.createSpeciationMetadata(context, distance, threshold)
       };
@@ -224,6 +234,8 @@ export class Genome {
         return {
           diverged: true,
           traitName: t.name,
+          traitKey: t.key,
+          direction: diff >= 0 ? 1 : -1,
           desc,
           ...Genome.createSpeciationMetadata(context, distance, threshold)
         };
@@ -235,6 +247,8 @@ export class Genome {
       return {
         diverged: true,
         traitName: 'Genoma Geral',
+        traitKey: 'general',
+        direction: 1,
         desc,
         ...Genome.createSpeciationMetadata(context, distance, threshold)
       };
@@ -282,6 +296,128 @@ export class Genome {
       plant: parseFloat((newDiet.plant / total).toFixed(2)),
       carcass: parseFloat((newDiet.carcass / total).toFixed(2))
     };
+  }
+
+  static _pushGene(genes, key, delta, min = 0.05, max = 1.0) {
+    const base = genes[key] ?? (key === 'thermal' ? 0.0 : 0.5);
+    genes[key] = parseFloat(Math.max(min, Math.min(max, base + delta)).toFixed(2));
+  }
+
+  static _normalizeDietObject(rawDiet) {
+    const m = Math.max(0.01, rawDiet.meat ?? 0.05);
+    const p = Math.max(0.01, rawDiet.plant ?? 0.85);
+    const c = Math.max(0.01, rawDiet.carcass ?? 0.10);
+    const total = m + p + c;
+    return {
+      meat: parseFloat((m / total).toFixed(2)),
+      plant: parseFloat((p / total).toFixed(2)),
+      carcass: parseFloat((c / total).toFixed(2))
+    };
+  }
+
+  static _shiftColorHue(genes, minDeg = 35, maxDeg = 70) {
+    const sign = Math.random() < 0.5 ? -1 : 1;
+    const shift = sign * (minDeg + Math.random() * (maxDeg - minDeg));
+    const cur = genes.colorHue ?? 120;
+    genes.colorHue = Math.round((cur + shift + 360) % 360);
+  }
+
+  /**
+   * Salto evolutivo (Equilíbrio Pontuado) aplicado no momento exato em que uma mutação
+   * separa a espécie animal em duas: dá um boost drástico no gene divergente e em traços correlatos.
+   */
+  static applyAnimalSpeciationBoost(childGenes, founderGenes = {}, speciation = null) {
+    if (!childGenes || !speciation?.diverged) return childGenes;
+
+    const key = speciation.traitKey;
+    const dir = speciation.direction ?? 1;
+
+    if (key === 'diet.meat' || key === 'diet.plant' || key === 'diet.carcass') {
+      const diet = { ...(childGenes.diet || { meat: 0.05, plant: 0.85, carcass: 0.10 }) };
+      if (speciation.desc === 'Predador') {
+        diet.meat = (diet.meat ?? 0.25) + 0.30;
+        diet.plant = Math.max(0.02, (diet.plant ?? 0.5) * 0.45);
+        Genome._pushGene(childGenes, 'aggression', 0.24);
+        Genome._pushGene(childGenes, 'speed', 0.14);
+        Genome._pushGene(childGenes, 'perception', 0.12);
+      } else if (speciation.desc === 'Herbívoro') {
+        diet.plant = (diet.plant ?? 0.35) + 0.32;
+        diet.meat = Math.max(0.01, (diet.meat ?? 0.4) * 0.35);
+        Genome._pushGene(childGenes, 'offspringCount', 0.16);
+        Genome._pushGene(childGenes, 'aggression', -0.18);
+      } else if (speciation.desc === 'Necrófago') {
+        diet.carcass = (diet.carcass ?? 0.30) + 0.34;
+        Genome._pushGene(childGenes, 'perception', 0.18);
+        Genome._pushGene(childGenes, 'health', 0.14);
+      }
+      childGenes.diet = Genome._normalizeDietObject(diet);
+    } else if (key === 'general') {
+      // Impulsiona os 2 genes escalares que mais se afastaram da espécie ancestral
+      const scalarKeys = ['size', 'speed', 'perception', 'aggression', 'health', 'aquatic', 'sociability', 'parentalCare'];
+      const ranked = scalarKeys
+        .map(k => ({ k, diff: (childGenes[k] ?? 0.5) - (founderGenes[k] ?? 0.5) }))
+        .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))
+        .slice(0, 2);
+      ranked.forEach(({ k, diff }) => {
+        const d = diff >= 0 ? 1 : -1;
+        Genome._pushGene(childGenes, k, d * 0.22);
+      });
+    } else if (key) {
+      if (key === 'thermal') {
+        Genome._pushGene(childGenes, 'thermal', dir * 0.35, -1.0, 1.0);
+      } else if (key === 'aquatic') {
+        Genome._pushGene(childGenes, 'aquatic', dir * 0.32);
+      } else {
+        Genome._pushGene(childGenes, key, dir * 0.26);
+      }
+
+      // Especialização morfológica/comportamental correlata
+      if (key === 'size' && dir > 0) {
+        Genome._pushGene(childGenes, 'health', 0.14);
+        Genome._pushGene(childGenes, 'aggression', 0.12);
+      } else if (key === 'size' && dir < 0) {
+        Genome._pushGene(childGenes, 'speed', 0.16);
+        Genome._pushGene(childGenes, 'offspringCount', 0.14);
+      } else if (key === 'speed' && dir > 0) {
+        Genome._pushGene(childGenes, 'perception', 0.12);
+      } else if (key === 'speed' && dir < 0) {
+        Genome._pushGene(childGenes, 'health', 0.18);
+        Genome._pushGene(childGenes, 'size', 0.12);
+      }
+    }
+
+    Genome._shiftColorHue(childGenes, 35, 70);
+    speciation.distance = parseFloat(Genome.getGeneticDistance(childGenes, founderGenes).toFixed(4));
+    return childGenes;
+  }
+
+  /**
+   * Salto evolutivo (Equilíbrio Pontuado) aplicado na especiação vegetal.
+   */
+  static applyPlantSpeciationBoost(childGenes, founderGenes = {}, speciation = null) {
+    if (!childGenes || !speciation?.diverged) return childGenes;
+
+    const key = speciation.traitKey;
+    const dir = speciation.direction ?? 1;
+
+    if (key === 'general') {
+      const scalarKeys = ['height', 'defense', 'rootEfficiency', 'growthSpeed', 'fruitAttraction', 'parasiteResistance'];
+      const ranked = scalarKeys
+        .map(k => ({ k, diff: (childGenes[k] ?? 0.5) - (founderGenes[k] ?? 0.5) }))
+        .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))
+        .slice(0, 2);
+      ranked.forEach(({ k, diff }) => {
+        Genome._pushGene(childGenes, k, (diff >= 0 ? 1 : -1) * 0.22);
+      });
+    } else if (key === 'thermal') {
+      Genome._pushGene(childGenes, 'thermal', dir * 0.35, -1.0, 1.0);
+    } else if (key) {
+      Genome._pushGene(childGenes, key, dir * 0.25);
+    }
+
+    Genome._shiftColorHue(childGenes, 25, 55);
+    speciation.distance = parseFloat(Genome.getPlantGeneticDistance(childGenes, founderGenes).toFixed(4));
+    return childGenes;
   }
 
   clone() {
